@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from pathlib import Path
 from typing import Any, cast
@@ -18,7 +19,7 @@ class GeminiEmbeddingFunction(EmbeddingFunction):
     """Custom embedding function for ChromaDB using Google GenAI SDK."""
 
     def __init__(self) -> None:
-        pass
+        self.last_call_failed: bool = False
 
     @staticmethod
     def name() -> str:
@@ -34,11 +35,13 @@ class GeminiEmbeddingFunction(EmbeddingFunction):
     _BATCH_SIZE: int = 100
 
     def __call__(self, input: Documents) -> Embeddings:
+        self.last_call_failed = False
         if not input:
             return cast(Embeddings, [])
 
         client = get_client()
         if not client:
+            self.last_call_failed = True
             logger.error("Cannot generate embeddings: Gemini API key not set.")
             # Return zero vectors as fallback so ChromaDB doesn't crash completely,
             # though search will be useless.
@@ -58,8 +61,10 @@ class GeminiEmbeddingFunction(EmbeddingFunction):
                     if idx < len(returned) and returned[idx].values:
                         embeddings.append(list(returned[idx].values))
                     else:
+                        self.last_call_failed = True
                         embeddings.append([0.0] * 3072)
         except Exception as e:
+            self.last_call_failed = True
             logger.error(f"Failed to generate embeddings: {e}")
             return cast(Embeddings, [[0.0] * 3072 for _ in input])
 
@@ -133,15 +138,17 @@ class ChromaManager:
 
         # Delete old chunks for this file path if they exist
         # ChromaDB allows filtering by metadata
+        abs_source = str(file_path.resolve())
         try:
-            self.collection.delete(where={"source": str(file_path.absolute())})
+            self.collection.delete(where={"source": abs_source})
         except Exception as e:
             # If collection is empty, delete might raise an exception depending on version
             logger.debug(f"Could not delete old chunks for {file_path}: {e}")
 
-        ids = [f"{file_path.name}_{i}" for i in range(len(chunks))]
+        path_hash = hashlib.sha256(abs_source.encode("utf-8")).hexdigest()[:8]
+        ids = [f"{file_path.name}_{path_hash}_{i}" for i in range(len(chunks))]
         metadatas: list[dict[str, str | int | float | bool]] = [
-            {"source": str(file_path.absolute()), "title": title, "original_url": original_url, "chunk_index": i}
+            {"source": abs_source, "title": title, "original_url": original_url, "chunk_index": i}
             for i in range(len(chunks))
         ]
 
@@ -151,6 +158,12 @@ class ChromaManager:
                 metadatas=cast(Any, metadatas),
                 ids=ids
             )
+            if getattr(self.embed_fn, "last_call_failed", False) is True:
+                logger.warning(
+                    f"Embedding failed for {file_path.name}; rolling back zero vectors from ChromaDB."
+                )
+                self.collection.delete(ids=ids)
+                return
             logger.debug(f"Upserted {len(chunks)} chunks for {file_path.name} into ChromaDB")
         except Exception as e:
             logger.error(f"Failed to upsert to ChromaDB: {e}")

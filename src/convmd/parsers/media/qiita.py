@@ -9,7 +9,7 @@ from typing import Any
 
 from convmd.core.download import process_images
 from convmd.core.http import get_json
-from convmd.core.utils import generate_frontmatter, sanitize_filename
+from convmd.core.utils import generate_frontmatter, sanitize_filename, unique_output_path
 
 logger = logging.getLogger(__name__)
 
@@ -35,8 +35,7 @@ def convert_qiita_article(item_id: str, output_dir: Path) -> Path | None:
 
     frontmatter = generate_frontmatter(title, url, tags=[t for t in tags if t])
 
-    filename = f"{sanitize_filename(title)}.md"
-    file_path = output_dir / filename
+    file_path = unique_output_path(output_dir, sanitize_filename(title), url)
     file_path.write_text(frontmatter + body, encoding="utf-8")
     logger.info(f"Saved Qiita article to {file_path}")
     return file_path
@@ -61,12 +60,13 @@ def convert_qiita_user(user_id: str, output_dir: Path) -> Path | None:
 
 
 def convert_qiita(url: str, output_dir: Path) -> Path | None:
-    item_match = re.search(r"qiita\.com/[^/]+/items/([a-zA-Z0-9]+)", url)
+    clean_url = url.split("?", 1)[0].split("#", 1)[0].rstrip("/")
+    item_match = re.search(r"qiita\.com/(?:[^/]+/)?items/([a-zA-Z0-9]+)$", clean_url)
     if item_match:
         return convert_qiita_article(item_match.group(1), output_dir)
 
-    user_match = re.search(r"qiita\.com/([^/]+)/?$", url)
-    if user_match:
+    user_match = re.search(r"qiita\.com/([^/]+)$", clean_url)
+    if user_match and user_match.group(1) not in {"items", "tags", "organizations", "advent-calendar"}:
         return convert_qiita_user(user_match.group(1), output_dir)
 
     logger.warning(f"Could not parse Qiita URL structure: {url}")

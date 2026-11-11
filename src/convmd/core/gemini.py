@@ -6,8 +6,11 @@ so callers (transform.py, ocr.py, kokusho bilingual, future RAG) just supply a p
 
 from __future__ import annotations
 
+import io
 import logging
 import os
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -68,25 +71,33 @@ class UsageTracker:
     """Process-wide token usage accumulator. One entry per model."""
 
     by_model: dict[str, Usage] = field(default_factory=dict)
+    _lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
 
     def record(self, model: str, response: Any) -> None:
-        usage = self.by_model.setdefault(model, Usage())
-        usage.calls += 1
         meta = getattr(response, "usage_metadata", None)
-        if meta is None:
-            return
-        prompt = getattr(meta, "prompt_token_count", None) or getattr(meta, "input_tokens", 0) or 0
-        out = (
-            getattr(meta, "candidates_token_count", None)
-            or getattr(meta, "output_tokens", 0)
-            or 0
-        )
-        thoughts = getattr(meta, "thoughts_token_count", None) or 0
-        usage.input_tokens += int(prompt)
-        usage.output_tokens += int(out) + int(thoughts)
+        prompt = 0
+        out = 0
+        thoughts = 0
+        if meta is not None:
+            prompt = int(
+                getattr(meta, "prompt_token_count", None) or getattr(meta, "input_tokens", 0) or 0
+            )
+            out = int(
+                getattr(meta, "candidates_token_count", None)
+                or getattr(meta, "output_tokens", 0)
+                or 0
+            )
+            thoughts = int(getattr(meta, "thoughts_token_count", None) or 0)
+        with self._lock:
+            usage = self.by_model.setdefault(model, Usage())
+            usage.calls += 1
+            if meta is not None:
+                usage.input_tokens += prompt
+                usage.output_tokens += out + thoughts
 
     def is_empty(self) -> bool:
-        return not self.by_model
+        with self._lock:
+            return not self.by_model
 
 
 _tracker = UsageTracker()
@@ -97,7 +108,8 @@ def usage_tracker() -> UsageTracker:
 
 
 def reset_usage() -> None:
-    _tracker.by_model.clear()
+    with _tracker._lock:
+        _tracker.by_model.clear()
 
 
 def generate_text(
@@ -145,18 +157,18 @@ def transcribe_image(
     try:
         from PIL import Image
 
-        img = Image.open(image_path)
         default_prompt = (
             "この画像のテキストを正確に文字起こしして。会話文や注記は不要。本文のみ。"
         )
-        response = client.models.generate_content(
-            model=model,
-            contents=[prompt or default_prompt, img],
-            config=types.GenerateContentConfig(
-                automatic_function_calling=NO_AFC,
-                thinking_config=LOW_THINKING,
-            ),
-        )
+        with Image.open(image_path) as img:
+            response = client.models.generate_content(
+                model=model,
+                contents=[prompt or default_prompt, img],
+                config=types.GenerateContentConfig(
+                    automatic_function_calling=NO_AFC,
+                    thinking_config=LOW_THINKING,
+                ),
+            )
         _tracker.record(model, response)
         return response.text.strip() if response.text else ""
     except Exception as e:
@@ -164,35 +176,88 @@ def transcribe_image(
         return ""
 
 
+def _split_pdf_pages(pdf_path: Path) -> list[bytes] | None:
+    """Return per-page PDF byte blobs when the PDF has >1 page and pypdf can split it."""
+    try:
+        from pypdf import PdfReader, PdfWriter
+
+        reader = PdfReader(str(pdf_path))
+        if len(reader.pages) <= 1:
+            return None
+        pages: list[bytes] = []
+        for page in reader.pages:
+            writer = PdfWriter()
+            writer.add_page(page)
+            buf = io.BytesIO()
+            writer.write(buf)
+            pages.append(buf.getvalue())
+        return pages
+    except Exception:
+        return None
+
+
+def _transcribe_pdf_bytes(
+    client: Any,
+    pdf_bytes: bytes,
+    effective_prompt: str,
+    model: str,
+) -> str:
+    pdf_part = types.Part.from_bytes(data=pdf_bytes, mime_type="application/pdf")
+    response = client.models.generate_content(
+        model=model,
+        contents=[pdf_part, effective_prompt],
+        config=types.GenerateContentConfig(
+            automatic_function_calling=NO_AFC,
+            thinking_config=LOW_THINKING,
+        ),
+    )
+    _tracker.record(model, response)
+    raw = response.text if response.text else ""
+    return strip_code_fence(raw)
+
+
 def transcribe_pdf(
     pdf_path: Path,
     prompt: str | None = None,
     *,
     model: str = Models.GEMINI_FLASH,
+    max_workers: int = 4,
 ) -> str:
-    """Run multimodal PDF transcription via Gemini native PDF input. Returns empty string on failure."""
+    """Run multimodal PDF transcription via Gemini native PDF input.
+
+    Multi-page PDFs are split page-by-page via ``pypdf`` and transcribed in
+    parallel with ``<!-- p.N -->`` markers so large filings (>20MB) and long
+    reports do not hit payload or output-token limits.
+    """
     client = get_client()
     if client is None:
         return ""
     try:
-        pdf_bytes = pdf_path.read_bytes()
         default_prompt = (
             "このPDFドキュメントの内容を正確にMarkdown形式で文字起こししてください。"
             "見出し、段落、表（Markdownテーブル）、箇条書きの構造を再現し、"
             "余計な挨拶や解説文は一切出力せず、本文のみを出力してください。"
         )
-        pdf_part = types.Part.from_bytes(data=pdf_bytes, mime_type="application/pdf")
-        response = client.models.generate_content(
-            model=model,
-            contents=[pdf_part, prompt or default_prompt],
-            config=types.GenerateContentConfig(
-                automatic_function_calling=NO_AFC,
-                thinking_config=LOW_THINKING,
-            ),
-        )
-        _tracker.record(model, response)
-        raw = response.text if response.text else ""
-        return strip_code_fence(raw)
+        effective_prompt = prompt or default_prompt
+        page_blobs = _split_pdf_pages(pdf_path)
+        if page_blobs and len(page_blobs) > 1:
+            def _ocr_page(item: tuple[int, bytes]) -> str:
+                idx, blob = item
+                text = _transcribe_pdf_bytes(client, blob, effective_prompt, model).strip()
+                marker = f"<!-- p.{idx} -->"
+                return f"{marker}\n\n{text}" if text else marker
+
+            indexed = list(enumerate(page_blobs, start=1))
+            workers = max(1, max_workers)
+            if workers <= 1:
+                parts = [_ocr_page(it) for it in indexed]
+            else:
+                with ThreadPoolExecutor(max_workers=workers) as executor:
+                    parts = list(executor.map(_ocr_page, indexed))
+            return "\n\n".join(parts)
+
+        pdf_bytes = pdf_path.read_bytes()
+        return _transcribe_pdf_bytes(client, pdf_bytes, effective_prompt, model)
     except Exception as e:
         logger.error(f"Gemini PDF transcription failed for {pdf_path.name}: {e}")
         return ""

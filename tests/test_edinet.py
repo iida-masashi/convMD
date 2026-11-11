@@ -125,3 +125,37 @@ def test_routing_dispatches_edinet_without_llm_fallback(tmp_path):
 def test_redact_hides_subscription_key():
     msg = "Client error '401' for url 'https://x/documents.json?date=2026-01-05&Subscription-Key=abc123'"
     assert "abc123" not in redact(msg) and "Subscription-Key=***" in redact(msg)
+
+
+def test_render_markdown_separates_non_consolidated_summary_and_escapes_pipes(tmp_path):
+    rows = [
+        *ROWS[:4],
+        [
+            "jpcrp_cor:NetSalesSummaryOfBusinessResults",
+            "売上高|純額",
+            "CurrentYearDuration",
+            "当期",
+            "その他",
+            "期間",
+            "JPY",
+            "円|百万円",
+            "500000",
+        ],
+        [
+            "jpcrp_cor:NetSalesSummaryOfBusinessResults",
+            "売上高|純額",
+            "CurrentYearDuration_NonConsolidatedMember",
+            "当期",
+            "その他",
+            "期間",
+            "JPY",
+            "円|百万円",
+            "200000",
+        ],
+    ]
+    parsed = edinet.read_csv_rows(_make_zip(tmp_path / "nc.zip", rows=rows))
+    _, body = edinet.render_markdown(parsed)
+    assert "500,000" in body
+    assert "200,000" in body
+    assert "売上高\\|純額" in body
+    assert "円\\|百万円" in body

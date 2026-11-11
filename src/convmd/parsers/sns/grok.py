@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from convmd.core.http import get_client
-from convmd.core.utils import generate_frontmatter, sanitize_filename
+from convmd.core.utils import generate_frontmatter, sanitize_filename, unique_output_path
 
 logger = logging.getLogger(__name__)
 
@@ -27,8 +27,8 @@ XAI_MODEL = "grok-4.3"
 XAI_TIMEOUT = 240.0
 
 
-def fetch_grok_posts(screen_name: str) -> dict[str, Any] | None:
-    """Fetch a user's recent X posts verbatim via Grok's x_search tool.
+def fetch_grok_posts(screen_name: str, *, status_id: str | None = None) -> dict[str, Any] | None:
+    """Fetch a user's recent X posts (or a specific status) verbatim via Grok's x_search tool.
 
     Returns the parsed ``/v1/responses`` JSON, or None on failure.
     """
@@ -37,11 +37,18 @@ def fetch_grok_posts(screen_name: str) -> dict[str, Any] | None:
         logger.error("XAI_API_KEY not set. Cannot reach the xAI Grok API.")
         return None
 
-    prompt = (
-        f"@{screen_name} の最近の投稿を、できる限り多く、最低でも30件、列挙してください。"
-        "各投稿について、投稿日時・本文（原文のまま逐語で、要約・添削・補完を一切せず）・"
-        "投稿URLを付けてください。本文は誤字も含め原文を忠実に再現してください。"
-    )
+    if status_id:
+        prompt = (
+            f"https://x.com/{screen_name}/status/{status_id} の投稿（およびスレッド内の連投があればそれら）について、"
+            "投稿日時・本文（原文のまま逐語で、要約・添削・補完を一切せず）・投稿URLを出力してください。"
+            "本文は誤字も含め原文を忠実に再現してください。"
+        )
+    else:
+        prompt = (
+            f"@{screen_name} の最近の投稿を、できる限り多く、最低でも30件、列挙してください。"
+            "各投稿について、投稿日時・本文（原文のまま逐語で、要約・添削・補完を一切せず）・"
+            "投稿URLを付けてください。本文は誤字も含め原文を忠実に再現してください。"
+        )
     payload = {
         "model": XAI_MODEL,
         "input": [{"role": "user", "content": prompt}],
@@ -78,8 +85,8 @@ def _extract_message_text(data: dict[str, Any]) -> str:
     return text
 
 
-def convert_grok(screen_name: str, output_dir: Path) -> Path | None:
-    data = fetch_grok_posts(screen_name)
+def convert_grok(screen_name: str, output_dir: Path, *, status_id: str | None = None) -> Path | None:
+    data = fetch_grok_posts(screen_name, status_id=status_id) if status_id else fetch_grok_posts(screen_name)
     if not data:
         return None
 
@@ -89,17 +96,26 @@ def convert_grok(screen_name: str, output_dir: Path) -> Path | None:
         return None
 
     safe_name = sanitize_filename(screen_name)
+    if status_id:
+        source_url = f"https://x.com/{screen_name}/status/{status_id}"
+        stem = f"{safe_name}_status_{sanitize_filename(status_id)}_grok"
+        doc_title = f"@{screen_name} の投稿 {status_id}（Grok x_search 取得）"
+    else:
+        source_url = f"https://x.com/{screen_name}"
+        stem = f"{safe_name}_grok"
+        doc_title = f"@{screen_name} の投稿まとめ（Grok x_search 取得）"
+    md_path = unique_output_path(output_dir, stem, source_url)
 
     # Persist the raw API response as the source-of-truth anchor (改変リスク対策).
-    raw_path = output_dir / f"{safe_name}_grok_raw.json"
+    raw_path = md_path.with_name(f"{md_path.stem}_raw.json")
     raw_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     logger.info(f"Saved raw Grok response to {raw_path}")
 
     cost_usd = data.get("usage", {}).get("cost_in_usd_ticks", 0) / 1e9
 
     frontmatter = generate_frontmatter(
-        title=f"@{screen_name} の投稿まとめ（Grok x_search 取得）",
-        url=f"https://x.com/{screen_name}",
+        title=doc_title,
+        url=source_url,
         tags=["sns", "twitter", "grok", screen_name],
         extra={"evidence_type": "ai_mediated", "source_tool": "xai_grok_x_search"},
     )
@@ -112,7 +128,6 @@ def convert_grok(screen_name: str, output_dir: Path) -> Path | None:
         f"生レスポンスは `{raw_path.name}` に保存しています。\n\n"
     )
 
-    md_path = output_dir / f"{safe_name}_grok.md"
     body = f"{frontmatter}# @{screen_name} の投稿まとめ\n\n{callout}---\n\n{text.strip()}\n"
     md_path.write_text(body, encoding="utf-8")
     logger.info(f"Saved Grok posts to {md_path} (cost ${cost_usd:.4f})")

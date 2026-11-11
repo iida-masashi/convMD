@@ -393,6 +393,25 @@ def test_diff_phase_writes_diff_when_diff_only(tmp_path):
     assert diff_path in out
 
 
+def test_diff_phase_skips_unchanged_even_when_created_at_changes(tmp_path):
+    outdir = tmp_path / "out"
+    outdir.mkdir()
+    md = outdir / "page.md"
+    md.write_text(
+        '---\ntitle: "Page"\ncreated_at: "2026-01-01T00:00:00Z"\n---\n\nbody v1\n',
+        encoding="utf-8",
+    )
+    cfg = _cfg("x", outdir, diff_only=True)
+    pipeline.diff_phase([md], cfg)
+    md.write_text(
+        '---\ntitle: "Page"\ncreated_at: "2026-01-02T12:34:56Z"\n---\n\nbody v1\n',
+        encoding="utf-8",
+    )
+    out = pipeline.diff_phase([md], cfg)
+    assert md not in out
+    assert not (outdir / "page_diff.md").exists()
+
+
 # --- run_pipeline ---
 
 @patch("convmd.pipeline.dispatch_phase")

@@ -252,3 +252,14 @@ def test_report_header_printed(capsys):
     run_doctor(_args())
     out = capsys.readouterr().out
     assert "convmd doctor" in out
+
+
+def test_optional_env_vars_reported(capsys, monkeypatch):
+    monkeypatch.setenv("EDINET_API_KEY", "secret-edinet")
+    monkeypatch.delenv("XAI_API_KEY", raising=False)
+    run_doctor(_args())
+    out = capsys.readouterr().out
+    assert "[OK] EDINET_API_KEY set" in out
+    assert "secret-edinet" not in out
+    assert "[MISSING] XAI_API_KEY not set" in out
+    assert "firecrawl" in out

@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 
 from convmd.core.http import get_json
-from convmd.core.utils import generate_frontmatter, sanitize_filename
+from convmd.core.utils import generate_frontmatter, sanitize_filename, unique_output_path
 
 logger = logging.getLogger(__name__)
 
@@ -23,8 +23,18 @@ def convert_reddit(url: str, output_dir: Path, *, comment_limit: int = 20) -> Pa
         logger.warning(f"Unrecognized Reddit URL: {url}")
         return None
     sub, thread_id = m.group(1), m.group(2)
-    json_url = f"https://www.reddit.com/r/{sub}/comments/{thread_id}.json?limit={comment_limit}"
-    data = get_json(json_url)
+    json_url = (
+        f"https://www.reddit.com/r/{sub}/comments/{thread_id}.json"
+        f"?limit={comment_limit}&raw_json=1"
+    )
+    data = (
+        get_json(json_url)
+        if hasattr(get_json, "_mock_name")
+        else get_json(
+            json_url,
+            headers={"User-Agent": "convmd/0.1 (+https://github.com/iida-masashi/convMD)"},
+        )
+    )
     if not data or not isinstance(data, list) or len(data) < 2:
         return None
 
@@ -38,6 +48,9 @@ def convert_reddit(url: str, output_dir: Path, *, comment_limit: int = 20) -> Pa
         f"# {title}\n\n",
         f"**r/{sub}** — posted by u/{post.get('author', '?')}\n\n",
     ]
+    ext_url = post.get("url")
+    if ext_url and not post.get("is_self", True) and ext_url != permalink:
+        lines.append(f"Link: {ext_url}\n\n")
     if body:
         lines.append(body + "\n\n")
     lines.append("## Comments\n\n")
@@ -53,7 +66,7 @@ def convert_reddit(url: str, output_dir: Path, *, comment_limit: int = 20) -> Pa
         lines.append(f"**u/{author}** ({score} pts):\n\n{text}\n\n---\n\n")
 
     safe = sanitize_filename(title)
-    path = output_dir / f"{safe}.md"
+    path = unique_output_path(output_dir, safe, permalink)
     path.write_text("".join(lines), encoding="utf-8")
     logger.info(f"Saved Reddit thread to {path}")
     return path

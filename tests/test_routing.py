@@ -61,3 +61,42 @@ def test_has_domain_is_not_substring_match():
         assert not x(urlparse(url)), url
     for url in ("https://x.com/foo", "https://www.x.com/foo", "https://mobile.twitter.com/a"):
         assert x(urlparse(url)), url
+
+
+def test_non_html_routes_do_not_trigger_ai_fallback(tmp_path):
+    """IIIF, multi-file note/qiita, YouTube, X, and Podcast must not trigger HTML LLM fallback."""
+    cfg = _cfg(tmp_path)
+    with (
+        patch("convmd.parsers.media.ndl.convert_ndl", return_value=None),
+        patch("convmd.parsers.sns.note.convert_note_com", return_value=tmp_path),
+        patch("convmd.parsers.sns.youtube.convert_youtube", return_value=None),
+        patch("convmd.core.llm_extractor.extract_with_llm") as mock_llm,
+    ):
+        routing.dispatch_url("https://dl.ndl.go.jp/pid/1234567", tmp_path, cfg)
+        routing.dispatch_url("https://note.com/somecreator", tmp_path, cfg)
+        routing.dispatch_url("https://www.youtube.com/watch?v=abcdefghijk", tmp_path, cfg)
+    mock_llm.assert_not_called()
+
+
+def test_twitter_reserved_and_status_routing(tmp_path):
+    cfg = _cfg(tmp_path)
+    with patch("convmd.parsers.sns.grok.convert_grok") as mock_grok:
+        assert routing.dispatch_url("https://x.com/search?q=foo", tmp_path, cfg) is None
+        mock_grok.assert_not_called()
+
+        routing.dispatch_url("https://x.com/someuser/status/987654321", tmp_path, cfg)
+        mock_grok.assert_called_once_with("someuser", tmp_path, status_id="987654321")
+
+
+def test_extensionless_pdf_url_routes_to_office(tmp_path):
+    from convmd.core.http import _DETECTED_PDF_BYTES
+
+    url = "https://example.com/download?id=42"
+    _DETECTED_PDF_BYTES[url] = b"%PDF-1.4 dummy"
+    with (
+        patch("convmd.parsers.general.fetch_html", return_value=None),
+        patch("convmd.parsers.office.convert_office_file", return_value=tmp_path / "doc.md") as mock_office,
+    ):
+        out = routing.dispatch_url(url, tmp_path, _cfg(tmp_path))
+    assert out == tmp_path / "doc.md"
+    mock_office.assert_called_once()

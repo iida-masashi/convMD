@@ -10,7 +10,7 @@ from readability import Document  # type: ignore
 
 from convmd.core.download import process_images
 from convmd.core.http import get_html
-from convmd.core.utils import generate_frontmatter, sanitize_filename
+from convmd.core.utils import generate_frontmatter, sanitize_filename, unique_output_path
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +26,7 @@ def convert_medium(url: str, output_dir: Path) -> Path | None:
     md_body = process_images(md_body, url, output_dir)
     frontmatter = generate_frontmatter(title, url, tags=["medium", "blog"])
 
-    path = output_dir / f"{sanitize_filename(title)}.md"
+    path = unique_output_path(output_dir, sanitize_filename(title), url)
     path.write_text(frontmatter + md_body, encoding="utf-8")
     logger.info(f"Saved Medium article to {path}")
     return path

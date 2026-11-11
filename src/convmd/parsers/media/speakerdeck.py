@@ -11,7 +11,7 @@ from bs4 import BeautifulSoup
 from convmd.core import gemini
 from convmd.core.http import get_html
 from convmd.core.iiif import download_image
-from convmd.core.utils import generate_frontmatter, sanitize_filename
+from convmd.core.utils import generate_frontmatter, sanitize_filename, unique_output_subdir
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +55,7 @@ def convert_speakerdeck(url: str, output_dir: Path) -> Path | None:
         logger.warning(f"No slide images found at {url}")
         return None
 
-    deck_dir = output_dir / sanitize_filename(title)
+    deck_dir = unique_output_subdir(output_dir, sanitize_filename(title), url)
     image_dir = deck_dir / "images"
     image_dir.mkdir(parents=True, exist_ok=True)
 
@@ -79,7 +79,7 @@ def convert_speakerdeck(url: str, output_dir: Path) -> Path | None:
             if text:
                 body_parts.append("> " + text.replace("\n", "\n> ") + "\n\n")
 
-    md_path = deck_dir / f"{sanitize_filename(title)}.md"
+    md_path = deck_dir / f"{deck_dir.name}.md"
     md_path.write_text("".join(body_parts), encoding="utf-8")
     logger.info(f"Saved SpeakerDeck content to {md_path}")
     return md_path

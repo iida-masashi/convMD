@@ -36,14 +36,14 @@ URLやファイルパスを引数に渡すだけで、システムが自動的�
 - **ローカル音声/動画ファイル (`.mp3`, `.m4a`, `.mp4` など)**: `faster-whisper` を用いたオフラインでの高精度な自動文字起こし（※要FFmpeg）。
 
 ### 📄 ローカルファイル・汎用抽出
-- **Office / PDF文書**: `anydoc`（Firecrawl社製、Rust製で高速・高品質）を優先的に利用し、非対応の場合（スキャンPDF等）は Microsoft `markitdown` エンジンにフォールバックして PowerPoint, Excel, Word 等からのテキスト・Markdown抽出を行う。さらに PDF で抽出テキストが空（スキャン画像PDF）または文字化け（フォント埋め込み不備）と判定された場合、`--ocr` または `--ai-extract` 指定時は **Gemini 3 Native PDF マルチモーダル**（20MB以下はインライン送信、20MB超は Files API 自動アップロード）へ自動フォールバックし、段組・表・図表を含むページ全体を直接 Markdown 化する。なお、後述のWeb抽出フォールバック「Firecrawl」（クロール/スクレイピングAPI）とは別のライブラリ。`anydoc` は 0.1 系に固定している（0.2 系は和暦書式 `[$-411]ge.m.d` の Excel 日付セルをシリアル値（例: `19682`）で出力するため）。`markitdown` も 0.1.5 に固定している（0.1.6 以降は縦書きPDFの読み順が崩れるため）。
+- **Office / PDF文書**: `anydoc`（Firecrawl社製、Rust製で高速・高品質）を優先的に利用し、非対応の場合（スキャンPDF等）は Microsoft `markitdown` エンジンにフォールバックして PowerPoint, Excel, Word 等からのテキスト・Markdown抽出を行う。さらに PDF で抽出テキストが空（スキャン画像PDF）または文字化け（フォント埋め込み不備）と判定された場合、`--ocr` または `--ai-extract` 指定時は **Gemini 3 ページ分割並列 OCR**（`pypdf` で1ページ単位に分割して並列送信し、各ページに `<!-- p.N -->` マーカーと AI/OCR 検証用の注意喚起を付与。単一ページで20MB超の場合は Files API 自動アップロード）へ自動フォールバックし、段組・表・図表を含むページ全体を直接 Markdown 化する。なお、後述のWeb抽出フォールバック「Firecrawl」（クロール/スクレイピングAPI）とは別のライブラリ。`anydoc` は 0.1 系に固定している（0.2 系は和暦書式 `[$-411]ge.m.d` の Excel 日付セルをシリアル値（例: `19682`）で出力するため）。`markitdown` も 0.1.5 に固定している（0.1.6 以降は縦書きPDFの読み順が崩れるため）。
 - **一般的なWebサイト**: HTTPリクエスト時に `Accept: text/markdown` Content Negotiation を行い、サーバー（Cloudflare Markdown for Agents 対応サイト等）が直接 Markdown を返す場合は HTML パースを介さずネイティブ取得する。HTML の場合は **[trafilatura](https://trafilatura.readthedocs.io/)** を第1抽出エンジンとして使用し（失敗時は `readability-lxml` + `markdownify` に自動フォールバック）、表・コードブロック・リンク構造を保ったクリーンな本文抽出を行う。
 
 ### ✨ ハイブリッド自律抽出エンジン (Hybrid Extraction)
 - **Tier 1 (Static)**: `Accept: text/markdown` ネゴシエーション、`trafilatura`、`Readability`、および専用パーサーによる高速・低コストな抽出。
 - **Tier 2 (AI-Driven)**: 既存の解析が失敗した場合や、`--ai-extract` 指定時に、Gemini 3 がDOM構造を自律的に解析して Markdown 化します（本質的なコンテンツの抽出、メタデータの自動付与）。OCR・タグ抽出・DOM抽出などの定型Flashタスクには `ThinkingConfig(thinking_level="LOW")` を適用し、推論トークンコストと応答レイテンシを最小化しています。
 - **AI抽出の数値照合**: AI抽出したファイルには frontmatter に `extraction: "ai"` が付きます。本文中の3桁以上の数値が元ページに見つからない場合（AIの計算・単位換算・誤り）は `unverified_numbers` に列挙し、本文冒頭に CAUTION を表示します。桁区切りカンマと全角数字の違いは同一視します。
-- **空抽出の検知**: frontmatter を除いた本文が100文字未満の結果は失敗とみなし、AI抽出へ自動で切り替えます。
+- **空抽出の検知**: 単一記事のHTML対象において、frontmatter を除いた本文が100文字未満の結果は失敗とみなし、AI抽出へ自動で切り替えます（EDINET・IIIFアーカイブ・X/YouTube/SpeakerDeck・ユーザー記事一覧・RSS等の非HTML/複数ファイル対象では、意図しないAI要約への置き換えを防ぐため自動AIフォールバックを行いません）。
 - **カスタムスキーマ**: `--schema` オプションに JSON 形式で抽出したい項目を指定することで、特定の情報を構造化データとして引き出すことが可能です（抽出されたカスタム項目は YAML frontmatter の `extra:` に出力されます）。
 - **トランスフォーム**: 生成されたMarkdownファイルに対して、`--transform` オプションで任意の指示（例：「現代語訳して」「要約して」）を与え、Gemini API を使って内容を自動変換できます。
 - `--auto-link` で重要キーワードを Obsidian の内部リンク `[[ ]]` に自動変換、`--summary` で複数ファイル横断のエグゼクティブサマリーを生成。
@@ -218,7 +218,7 @@ uv run python -m convmd.cli ./output/article.md --transform "要点を箇条書�
 （※結果は `article_transformed.md` として保存されます）
 
 ### 古典籍の現代語訳併記モード (`--bilingual`)
-国書データベース（IIIF）に対して `--bilingual` を渡すと、OCR で翻刻した古典日本語/漢文の直後に、Gemini が生成した現代語訳を blockquote で併記します。
+国書データベース・国立国会図書館デジタルコレクション・国立公文書館デジタルアーカイブ（IIIF）に対して `--bilingual` を渡すと、自動的に `--ocr` も有効化され、翻刻した古典日本語/漢文の直後に Gemini が生成した現代語訳を blockquote で併記します。
 
 ```bash
 uv run python -m convmd.cli https://kokusho.nijl.ac.jp/biblio/100243699/ --bilingual
@@ -293,7 +293,7 @@ uv run python -m convmd.cli --retry-failed --output-dir ./output
 `--input-file` と `--retry-failed` を同時に指定した場合は `--retry-failed` が優先されます。なお `core/http.py` のリトライ（一時的なネットワークエラーに対する自動再試行）とは独立した仕組みで、こちらは「1回の実行内で自動リトライしても最終的に失敗したターゲット」を、実行をまたいで再試行するためのものです。
 
 ### 同名ファイルの扱い
-一般Webページ・AI抽出・EDINET の出力は、保存先に同名ファイルがあっても frontmatter の `source:` が異なれば上書きせず `_2`, `_3` … を付けて別ファイルに保存します（同じ `source:` なら上書き更新）。タイトルが共通の株価・決算サイトなどを一括取得しても結果が消えません。
+すべてのパーサーの出力ファイル（および IIIF・SpeakerDeck のサブフォルダ、記事内インライン画像）は、保存先に同名ファイルがあっても frontmatter の `source:`（画像は取得元URLのSHA-256ハッシュ8桁）が異なれば上書きせず `_2`, `_3` … を付けて別ファイルに保存します（同じ `source:` なら上書き更新）。タイトルが共通のページや複数記事の図表を一括取得しても結果が消えません。
 
 ### EDINET 有価証券報告書の取込 (`edinet:`)
 ```bash
@@ -321,7 +321,7 @@ uv run python -m convmd.cli https://example.com/news --interval 30   # 30分ご�
 
 ### その他の実行オプション
 - `--workers <N>`: バッチ変換・ディレクトリ処理・インライン画像ダウンロード・IIIF連番OCRの並列ワーカー数（既定 `4`）。
-- `--open-obsidian`: 処理完了後、`--obsidian-vault` で指定したVault側のノートをOSの既定アプリ（Obsidian URIスキーム）で開きます。`--obsidian-vault` 未指定の場合は警告を表示します。
+- `--open-obsidian`: 処理完了後、`--obsidian-vault` で指定したVaultをObsidian URIスキーム（`obsidian://open?vault=<Vault名>`）で開きます。`--obsidian-vault` 未指定の場合は警告を表示します。
 - `--no-cache`: `.convmd.db` によるキャッシュ・差分スキップを無効化し、常に再取得・再処理します。出力先に `.convmd.db` と `.chroma_db`（埋め込み）を作りません。
 - `--origin-line`: 各出力の frontmatter 直後に `> 原典URL: <source>` を挿入します（frontmatter の `source:` を表示しない公開環境向け。`.convmd.yaml` の `origin_line: true` でも指定可）。
 - `--pdf-engine pypdf`: PDF を pypdf の素のページ別テキスト（`<!-- p.N -->` つき）で取り込みます。表が多い有価証券報告書では、既定（anydoc/MarkItDown）より出力が小さく、grep しやすくなります（既定は `auto`）。

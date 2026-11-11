@@ -171,10 +171,14 @@ def read_csv_rows(zip_path: Path) -> list[dict[str, str]]:
     return rows
 
 
+def _escape_cell(text: str) -> str:
+    return text.replace("|", "\\|").replace("\r", "").replace("\n", " ")
+
+
 def _format_value(value: str) -> str:
     if re.fullmatch(r"-?\d{4,}", value):
         return f"{int(value):,}"
-    return value.replace("|", "\\|").replace("\n", " ")
+    return _escape_cell(value)
 
 
 def _section_of(element: str) -> str:
@@ -222,7 +226,10 @@ def render_markdown(rows: list[dict[str, str]]) -> tuple[dict[str, str], str]:
         section = _section_of(element)
         if section == _OTHER_SECTION and not _NUMERIC_RE.fullmatch(value):
             continue  # cover-page text (address, representative, ...) is not a figure
-        tkey = (section, r[COL_SCOPE] or "-", r.get(COL_PERIOD) or "-")
+        raw_scope = r[COL_SCOPE] or "-"
+        if raw_scope not in ("連結", "個別") and r[COL_CONTEXT].endswith("_NonConsolidatedMember"):
+            raw_scope = "個別"
+        tkey = (section, raw_scope, r.get(COL_PERIOD) or "-")
         rkey = (element, r.get(COL_UNIT, ""))
         year = r[COL_YEAR] or "-"
         labels[rkey] = r[COL_LABEL]
@@ -249,7 +256,9 @@ def render_markdown(rows: list[dict[str, str]]) -> tuple[dict[str, str], str]:
             out.append("|---|" + "---:|" * len(cols) + "---|")
             for rkey, cells in tables[tkey].items():
                 vals = [_format_value(cells.get(c, "")) for c in cols]
-                out.append(f"| {labels[rkey]} | " + " | ".join(vals) + f" | {rkey[1]} |")
+                label_cell = _escape_cell(labels[rkey])
+                unit_cell = _escape_cell(rkey[1])
+                out.append(f"| {label_cell} | " + " | ".join(vals) + f" | {unit_cell} |")
             out.append("")
     return dei, "\n".join(out)
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping, Sequence
@@ -12,10 +13,25 @@ from typing import Any, Mapping, Sequence
 def _yaml_format(value: Any, indent: int = 0) -> str:
     """Helper to format values as basic YAML without external libraries."""
     padding = " " * indent
+    if isinstance(value, Mapping):
+        if not value:
+            return "{}"
+        lines: list[str] = []
+        for k, v in value.items():
+            if isinstance(v, (list, tuple, Mapping)) and v:
+                lines.append(f"\n{padding}  {k}:{_yaml_format(v, indent + 2)}")
+            else:
+                lines.append(f"\n{padding}  {k}: {_yaml_format(v, indent + 2)}")
+        return "".join(lines)
     if isinstance(value, (list, tuple)):
         if not value:
             return "[]"
-        items = [f"\n{padding}  - {_yaml_format(v).strip()}" for v in value]
+        items = [
+            f"\n{padding}  -{_yaml_format(v, indent + 2)}"
+            if isinstance(v, Mapping) and v
+            else f"\n{padding}  - {_yaml_format(v, indent + 2).strip()}"
+            for v in value
+        ]
         return "".join(items)
     elif isinstance(value, str):
         # Fall back to json.dumps for safe quote escaping
@@ -59,21 +75,30 @@ def generate_frontmatter(
     else:
         lines.append("tags: []")
 
+    emitted_keys = {"title", "source", "created_at", "tags"}
     if author:
         lines.append(f"author: {_yaml_format(author)}")
+        emitted_keys.add("author")
     if published_at:
         lines.append(f"published_at: {_yaml_format(published_at)}")
+        emitted_keys.add("published_at")
     if reading_time_min is not None:
         lines.append(f"reading_time_min: {reading_time_min}")
+        emitted_keys.add("reading_time_min")
     if excerpt:
         lines.append(f"excerpt: {_yaml_format(excerpt)}")
+        emitted_keys.add("excerpt")
     if cover:
         lines.append(f"cover: {_yaml_format(cover)}")
+        emitted_keys.add("cover")
 
     if extra:
         for key, val in extra.items():
-            if key == "aliases" and isinstance(val, (list, tuple)):
-                lines.append(f"aliases:{_yaml_format(val)}")
+            if key in emitted_keys:
+                continue
+            emitted_keys.add(key)
+            if isinstance(val, (list, tuple, Mapping)) and val:
+                lines.append(f"{key}:{_yaml_format(val)}")
             else:
                 lines.append(f"{key}: {_yaml_format(val)}")
 
@@ -100,6 +125,9 @@ def sanitize_filename(title: str, max_bytes: int = 200) -> str:
 
 
 _SOURCE_LINE = re.compile(r'^source:\s*"?(.*?)"?\s*$', re.MULTILINE)
+_OUTPUT_PATH_LOCK = threading.Lock()
+_RESERVED_PATHS: dict[Path, str] = {}
+_RESERVED_SUBDIRS: dict[Path, str] = {}
 
 
 def _frontmatter_source(path: Path) -> str | None:
@@ -123,12 +151,58 @@ def unique_output_path(output_dir: Path, safe_title: str, source_url: str) -> Pa
     frontmatter ``source:`` equals ``source_url`` is reused (re-fetching updates it);
     otherwise a numbered suffix ``_2``, ``_3``, ... is appended.
     """
-    candidate = output_dir / f"{safe_title}.md"
-    n = 2
-    while candidate.exists() and _frontmatter_source(candidate) != source_url:
-        candidate = output_dir / f"{safe_title}_{n}.md"
-        n += 1
-    return candidate
+    with _OUTPUT_PATH_LOCK:
+        output_dir.mkdir(parents=True, exist_ok=True)
+        candidate = output_dir / f"{safe_title}.md"
+        n = 2
+        while True:
+            resolved = candidate.resolve()
+            if candidate.exists():
+                if _frontmatter_source(candidate) == source_url:
+                    break
+            elif resolved in _RESERVED_PATHS:
+                if _RESERVED_PATHS[resolved] == source_url:
+                    break
+            else:
+                break
+            candidate = output_dir / f"{safe_title}_{n}.md"
+            n += 1
+        _RESERVED_PATHS[candidate.resolve()] = source_url
+        return candidate
+
+
+def _subdir_source(subdir: Path) -> str | None:
+    """Return the ``source:`` of a per-item directory's Markdown file, or None."""
+    md_inside = subdir / f"{subdir.name}.md"
+    if md_inside.exists():
+        return _frontmatter_source(md_inside)
+    md_sibling = subdir.parent / f"{subdir.name}.md"
+    if md_sibling.exists():
+        return _frontmatter_source(md_sibling)
+    return None
+
+
+def unique_output_subdir(output_dir: Path, safe_title: str, source_url: str) -> Path:
+    """Return ``output_dir/<safe_title>`` unless that folder belongs to a different source."""
+    with _OUTPUT_PATH_LOCK:
+        output_dir.mkdir(parents=True, exist_ok=True)
+        candidate = output_dir / safe_title
+        n = 2
+        while True:
+            resolved = candidate.resolve()
+            sibling_md = output_dir / f"{candidate.name}.md"
+            if candidate.exists() or sibling_md.exists():
+                if _subdir_source(candidate) == source_url:
+                    break
+            elif resolved in _RESERVED_SUBDIRS:
+                if _RESERVED_SUBDIRS[resolved] == source_url:
+                    break
+            else:
+                break
+            candidate = output_dir / f"{safe_title}_{n}"
+            n += 1
+        _RESERVED_SUBDIRS[candidate.resolve()] = source_url
+        return candidate
 
 
 def body_text(markdown: str) -> str:

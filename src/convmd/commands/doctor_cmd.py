@@ -22,6 +22,7 @@ from convmd.core.gemini import is_configured
 _OPTIONAL_EXTRAS = [
     ("faster_whisper", "whisper", "audio transcription"),
     ("playwright", "render", "JavaScript rendering (--render-js)"),
+    ("firecrawl", "firecrawl", "Firecrawl rendering fallback (--render-js)"),
     ("notebooklm_py", "notebooklm", "NotebookLM upload (--notebooklm)"),
     ("PIL", "image", "image handling"),
     ("yt_dlp", "scripts", "YouTube subtitle scripts"),
@@ -160,6 +161,26 @@ def _check_output_dir_env() -> str:
     return "[MISSING] CONVMD_OUTPUT_DIR not set -- default output dir is ./output"
 
 
+_OPTIONAL_ENV_VARS = [
+    ("EDINET_API_KEY", "EDINET securities report fetching (edinet:...)"),
+    ("XAI_API_KEY", "X / Twitter post fetching via Grok"),
+    ("FIRECRAWL_API_KEY", "Firecrawl JS rendering fallback"),
+    ("NOTION_API_TOKEN", "Notion database export"),
+    ("OBSIDIAN_REST_API_URL", "Obsidian Local REST API export"),
+    ("CONVMD_SEC_USER_AGENT", "SEC/FDA compliant User-Agent header"),
+]
+
+
+def _check_optional_env_vars() -> list[str]:
+    lines: list[str] = []
+    for var_name, purpose in _OPTIONAL_ENV_VARS:
+        if os.environ.get(var_name):
+            lines.append(f"[OK] {var_name} set ({purpose})")
+        else:
+            lines.append(f"[MISSING] {var_name} not set -- {purpose} unavailable")
+    return lines
+
+
 def run_doctor(args: argparse.Namespace) -> None:
     lines = [
         _check_python_version(),
@@ -177,6 +198,7 @@ def run_doctor(args: argparse.Namespace) -> None:
 
     lines.extend(_check_config_files())
     lines.append(_check_output_dir_env())
+    lines.extend(_check_optional_env_vars())
 
     print("convmd doctor -- environment health check")
     print("=" * 42)

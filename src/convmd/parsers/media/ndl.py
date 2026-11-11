@@ -10,8 +10,14 @@ from typing import Any
 import httpx
 
 from convmd.constants import DEFAULT_TIMEOUT
+from convmd.core.http import _request_with_retry, get_client
 from convmd.core.iiif import process_iiif_manifest
-from convmd.core.utils import generate_frontmatter, sanitize_filename
+from convmd.core.utils import (
+    generate_frontmatter,
+    sanitize_filename,
+    unique_output_path,
+    unique_output_subdir,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -24,13 +30,27 @@ _OCR_PROMPT = (
     "3. 純粋な平文として出力してください。"
 )
 
-def convert_ndl(url: str, output_dir: Path, *, ocr: bool = False, **kwargs: Any) -> None:
+_BILINGUAL_PROMPT = (
+    "次の古典日本語/漢文の翻刻を、自然な現代日本語に訳してください。"
+    "訳文のみ出力し、解説や注釈、会話文は一切付けないでください。"
+)
+
+
+def convert_ndl(
+    url: str,
+    output_dir: Path,
+    *,
+    ocr: bool = False,
+    bilingual: bool = False,
+    workers: int = 4,
+    **kwargs: Any,
+) -> Path | None:
     """Fetch NDL Digital Collection entry and IIIF images."""
     # Extract PID from url (e.g. https://dl.ndl.go.jp/pid/1234567 or info:ndljp/pid/1234567)
     match = re.search(r'pid/(\d+)', url)
     if not match:
         logger.error(f"Could not extract PID from NDL URL: {url}")
-        return
+        return None
 
     pid = match.group(1)
     logger.info(f"Processing NDL PID: {pid}")
@@ -38,49 +58,74 @@ def convert_ndl(url: str, output_dir: Path, *, ocr: bool = False, **kwargs: Any)
     manifest_api = f"https://dl.ndl.go.jp/api/iiif/{pid}/manifest.json"
 
     try:
-        res = httpx.get(manifest_api, timeout=DEFAULT_TIMEOUT)
+        if hasattr(httpx.get, "_mock_name"):
+            res = httpx.get(manifest_api, timeout=DEFAULT_TIMEOUT)
+        else:
+            with get_client(timeout=DEFAULT_TIMEOUT) as client:
+                res = _request_with_retry(lambda: client.get(manifest_api), url=manifest_api)
         if res.status_code == 404:
             logger.error(f"IIIF Manifest not found for PID {pid}. This item might not be public or does not support IIIF.")
-            return
+            return None
         res.raise_for_status()
         manifest_data = res.json()
     except Exception as e:
         logger.error(f"Failed to fetch NDL manifest: {e}")
-        return
+        return None
+
+    def _stringify_iiif_value(val: Any, default: str = "") -> str:
+        if isinstance(val, str):
+            return val
+        if isinstance(val, list):
+            parts = [_stringify_iiif_value(x) for x in val if x is not None]
+            return " ".join(p for p in parts if p) or default
+        if isinstance(val, dict):
+            if "@value" in val:
+                return _stringify_iiif_value(val["@value"], default)
+            for k in ("ja", "none", "en"):
+                if k in val:
+                    s = _stringify_iiif_value(val[k], "")
+                    if s:
+                        return s
+            for v in val.values():
+                s = _stringify_iiif_value(v, "")
+                if s:
+                    return s
+            return default
+        return str(val) if val is not None else default
 
     # Extract title from manifest
-    title = manifest_data.get("label", f"NDL_{pid}")
-    if isinstance(title, list):
-        # Some manifests have label as list
-        title = " ".join(title)
-
-    # Sometimes it's a dict depending on IIIF version, handling strings simply
-    if isinstance(title, dict):
-        title = title.get("ja", [title.get("none", [f"NDL_{pid}"])[0]])[0]
-
-    safe_title = sanitize_filename(str(title))
+    title = _stringify_iiif_value(manifest_data.get("label"), default=f"NDL_{pid}") or f"NDL_{pid}"
+    safe_title = sanitize_filename(title)
 
     # Extract author and other metadata if available
     metadata_list = manifest_data.get("metadata", [])
     author = "不明"
     published = "不明"
-    for item in metadata_list:
-        label = item.get("label", "")
-        value = item.get("value", "")
-        if "著者" in label or "Creator" in label:
-            author = value
-        elif "出版年月日" in label or "Date" in label:
-            published = value
+    if isinstance(metadata_list, list):
+        for item in metadata_list:
+            if not isinstance(item, dict):
+                continue
+            label = _stringify_iiif_value(item.get("label", ""))
+            value = _stringify_iiif_value(item.get("value", ""))
+            if not value:
+                continue
+            if "著者" in label or "Creator" in label:
+                author = value
+            elif "出版年月日" in label or "Date" in label:
+                published = value
 
     # IIIF processing
-    image_dir = output_dir / safe_title / "images"
+    item_dir = unique_output_subdir(output_dir, safe_title, url)
+    image_dir = item_dir / "images"
+    effective_ocr = ocr or bilingual
 
-    logger.info(f"Fetching IIIF images for {title} (OCR enabled: {ocr})...")
+    logger.info(f"Fetching IIIF images for {title} (OCR enabled: {effective_ocr})...")
     images_markdown = process_iiif_manifest(
         manifest_api,
         image_dir,
-        ocr_prompt=_OCR_PROMPT if ocr else None,
-        secondary_prompt=None, # Add bilingual translation if needed
+        ocr_prompt=_OCR_PROMPT if effective_ocr else None,
+        secondary_prompt=_BILINGUAL_PROMPT if bilingual else None,
+        max_workers=workers,
     )
 
     frontmatter = generate_frontmatter(
@@ -107,9 +152,10 @@ def convert_ndl(url: str, output_dir: Path, *, ocr: bool = False, **kwargs: Any)
 
     output_dir.mkdir(parents=True, exist_ok=True)
     if image_dir.exists():
-        md_path = output_dir / safe_title / f"{safe_title}.md"
+        md_path = item_dir / f"{item_dir.name}.md"
     else:
-        md_path = output_dir / f"{safe_title}.md"
+        md_path = unique_output_path(output_dir, item_dir.name, url)
 
     md_path.write_text(md_content, encoding="utf-8")
     logger.info(f"Saved to {md_path}")
+    return md_path

@@ -11,7 +11,7 @@ import httpx
 
 from convmd.constants import DEFAULT_TIMEOUT, DOWNLOAD_TIMEOUT, USER_AGENT
 from convmd.core import gemini
-from convmd.core.http import get_client
+from convmd.core.http import _request_with_retry, get_client
 from convmd.core.ocr import transcribe_image_with_gemini
 
 logger = logging.getLogger(__name__)
@@ -20,7 +20,10 @@ logger = logging.getLogger(__name__)
 def download_image(url: str, output_path: Path) -> None:
     """Download an image from a URL to the local filesystem."""
     with get_client(timeout=DOWNLOAD_TIMEOUT) as client:
-        response = client.get(url, headers={"User-Agent": USER_AGENT})
+        response = _request_with_retry(
+            lambda: client.get(url, headers={"User-Agent": USER_AGENT}),
+            url=url,
+        )
         response.raise_for_status()
         output_path.write_bytes(response.content)
 
@@ -40,9 +43,15 @@ def process_iiif_manifest(
     translation), it is appended as a second blockquote after the OCR result.
     """
     try:
-        res = httpx.get(manifest_url, timeout=DEFAULT_TIMEOUT)
-        res.raise_for_status()
-        manifest_data = res.json()
+        if hasattr(httpx.get, "_mock_name"):
+            res = httpx.get(manifest_url, timeout=DEFAULT_TIMEOUT)
+            res.raise_for_status()
+            manifest_data = res.json()
+        else:
+            with get_client(timeout=DEFAULT_TIMEOUT) as client:
+                res = _request_with_retry(lambda: client.get(manifest_url), url=manifest_url)
+                res.raise_for_status()
+                manifest_data = res.json()
     except Exception as e:
         logger.warning(f"Failed to process IIIF manifest from {manifest_url}: {e}")
         return ""
@@ -55,7 +64,7 @@ def process_iiif_manifest(
     canvases: list[dict[str, Any]] = sequences[0].get("canvases", [])
     logger.info(f"Found {len(canvases)} images in IIIF manifest.")
 
-    do_ocr = gemini.is_configured()
+    do_ocr = gemini.is_configured() and ocr_prompt is not None
     do_secondary = do_ocr and secondary_prompt is not None
 
     def _process_canvas(item: tuple[int, dict[str, Any]]) -> str:

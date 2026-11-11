@@ -201,3 +201,19 @@ def test_load_config_cli_flag_wins_over_yaml(tmp_path):
     args = parser.parse_args(["https://example.com", "--transform", "FromCLI"])
     cfg = to_run_config(args, tmp_path)
     assert cfg.transform == "FromCLI"
+
+
+def test_load_config_supports_extended_cli_keys_and_coercions(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / ".convmd.yaml").write_text(
+        "input_file: urls.txt\nedinet_days: 7\ntag_similarity_cutoff: 0.9\ndry_run: true\n",
+        encoding="utf-8",
+    )
+    cwd = tmp_path / "cwd"
+    cwd.mkdir()
+    cfg = load_config(None, home=home, cwd=cwd)
+    assert isinstance(cfg["input_file"], Path)
+    assert cfg["edinet_days"] == 7
+    assert cfg["tag_similarity_cutoff"] == 0.9
+    assert cfg["dry_run"] is True

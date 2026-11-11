@@ -6,7 +6,12 @@ from unittest.mock import patch
 from convmd import pipeline
 from convmd.cli_args import RunConfig
 from convmd.core.llm_extractor import find_unverified_numbers
-from convmd.core.utils import body_text, generate_frontmatter, unique_output_path
+from convmd.core.utils import (
+    body_text,
+    generate_frontmatter,
+    unique_output_path,
+    unique_output_subdir,
+)
 from convmd.routing import _is_too_small
 
 
@@ -30,6 +35,25 @@ def test_unique_output_path_different_source_gets_suffix(tmp_path):
     _write(tmp_path / "T_2.md", "https://b")
     assert unique_output_path(tmp_path, "T", "https://c") == tmp_path / "T_3.md"
     assert unique_output_path(tmp_path, "T", "https://b") == tmp_path / "T_2.md"
+
+
+def test_unique_output_path_thread_reservation_prevents_collision(tmp_path):
+    # Even before writing to disk, reserving for https://a causes https://b to get _2.md
+    p1 = unique_output_path(tmp_path, "SameTitle", "https://a")
+    p2 = unique_output_path(tmp_path, "SameTitle", "https://b")
+    p1_again = unique_output_path(tmp_path, "SameTitle", "https://a")
+    assert p1 == tmp_path / "SameTitle.md"
+    assert p2 == tmp_path / "SameTitle_2.md"
+    assert p1_again == tmp_path / "SameTitle.md"
+
+
+def test_unique_output_subdir_prevents_collision(tmp_path):
+    d1 = unique_output_subdir(tmp_path, "Book", "https://archive/1")
+    d2 = unique_output_subdir(tmp_path, "Book", "https://archive/2")
+    d1_again = unique_output_subdir(tmp_path, "Book", "https://archive/1")
+    assert d1 == tmp_path / "Book"
+    assert d2 == tmp_path / "Book_2"
+    assert d1_again == tmp_path / "Book"
 
 
 # --- empty-body detection ---

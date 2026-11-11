@@ -15,8 +15,8 @@ from typing import Any
 
 from convmd.cli_args import RunConfig
 from convmd.commands.find_cmd import _python_search, _rg_search
-from convmd.config import get_output_dir
-from convmd.pipeline import extract_phase, transform_phase
+from convmd.config import resolve_default_search_dir
+from convmd.pipeline import diff_phase, embed_phase, extract_phase, transform_phase
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +30,7 @@ def convert_target_tool(
     transform: str | None = None,
 ) -> str:
     """Convert a URL or local file into Markdown and return the generated content."""
-    out_path = get_output_dir(Path(output_dir) if output_dir else None)
+    out_path = resolve_default_search_dir(output_dir, create=True)
     cfg = RunConfig(
         target=target,
         output_dir=out_path,
@@ -45,7 +45,10 @@ def convert_target_tool(
     if not files:
         return f"Error: Failed to convert target '{target}'."
 
+    if not cfg.no_cache:
+        diff_phase(files, cfg)
     files = transform_phase(files, cfg)
+    embed_phase(files, cfg)
     sections: list[str] = []
     for md_file in files:
         try:
@@ -64,7 +67,7 @@ def search_markdown_tool(
     ignore_case: bool = True,
 ) -> str:
     """Search previously converted Markdown files by keyword or semantic similarity."""
-    root = Path(search_dir).resolve() if search_dir else get_output_dir()
+    root = resolve_default_search_dir(search_dir, create=False)
     if not root.exists():
         return f"No matches: directory '{root}' does not exist."
 

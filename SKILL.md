@@ -30,9 +30,9 @@ URLやターゲットを見て以下の表で判断する。convMDはドメイ�
 
 | ソース | 追加オプション | 備考 |
 |---|---|---|
-| EDINET (`edinet:<書類管理番号\|証券コード\|EDINETコード>`) | `--edinet-days N`（既定400、会社指定時の遡及営業日数） | 要 `EDINET_API_KEY`。XBRL→CSVから経営指標・財務諸表を期間/時点・連結/個別の表に無変換転記 |
-| 国書データベース (`kokusho.nijl.ac.jp`) | `--ocr`（翻刻したい場合）、`--bilingual`（現代語訳も併記） | `--ocr`なしだと画像ダウンロードのみ |
-| NDLデジタルコレクション (`dl.ndl.go.jp`) / 国立公文書館 (`digital.archives.go.jp`) | 同上 | IIIF経由、国書DBと同じ仕組み |
+| EDINET (`edinet:<書類管理番号\|証券コード\|EDINETコード>`) | `--edinet-days N`（既定400、会社指定時の遡及暦日数・土日は自動スキップ） | 要 `EDINET_API_KEY`。XBRL→CSVから経営指標・財務諸表を期間/時点・連結/個別の表に無変換転記 |
+| 国書データベース (`kokusho.nijl.ac.jp`) | `--ocr`（翻刻したい場合）、`--bilingual`（翻刻＋現代語訳を自動併記） | `--ocr`/`--bilingual`なしだと画像ダウンロードのみ |
+| NDLデジタルコレクション (`dl.ndl.go.jp`) / 国立公文書館 (`digital.archives.go.jp`) | 同上（`--ocr` / `--bilingual` ともに対応） | IIIF経由、国書DBと同じ仕組み |
 | SpeakerDeck (`speakerdeck.com`) | （なし・自動でOCR文字起こし） | Gemini OCRが自動実行される |
 | YouTube (`youtu.be` / `youtube.com`) | （なし） | 字幕を自動抽出 |
 | X/Twitter (`x.com` / `twitter.com`) | （なし、要 `XAI_API_KEY`） | AI再構成のため出力に要検証タグが付く |

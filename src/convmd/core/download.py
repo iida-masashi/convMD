@@ -8,6 +8,7 @@ continue to work without churn.
 from __future__ import annotations
 
 import codecs
+import hashlib
 import logging
 import re
 import urllib.parse
@@ -17,7 +18,13 @@ from urllib.parse import urljoin, urlparse
 import httpx
 
 from convmd.constants import DOWNLOAD_TIMEOUT, USER_AGENT
-from convmd.core.http import _verify_default
+from convmd.core.http import (
+    _default_headers,
+    _request_with_retry,
+    _verify_default,
+    _with_sec_user_agent,
+    redact,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -67,7 +74,7 @@ def _detect_html_charset(content: bytes, http_charset: str | None) -> str:
 def fetch_html(url: str, render_js: bool = False) -> str | None:
     """Fetch HTML content from a URL with safe path encoding and charset fallback."""
     from convmd.core.http import get_html
-    return get_html(url, render_js=render_js)
+    return get_html(url, render_js=render_js, accept_markdown=True)
 
 
 _IMG_PATTERN = re.compile(r"!\[([^\]]*)\]\(([^)]+)\)")
@@ -81,32 +88,41 @@ def _prepare_image_target(
         return None
     img_url = raw_url if raw_url.startswith("http") else urljoin(base_url, raw_url)
     parsed_url = urlparse(img_url)
-    filename = Path(urllib.parse.unquote(parsed_url.path)).name
-    if not filename or "." not in filename:
-        filename = f"image_{hash(img_url) % 100000000:08d}.jpg"
-    filename = re.sub(r'[\\/*?:"<>|]', "", filename)
-    local_img_path = image_dir / filename
     unquoted_path = urllib.parse.unquote(parsed_url.path)
     encoded_path = urllib.parse.quote(unquoted_path)
     safe_img_url = parsed_url._replace(path=encoded_path).geturl()
+    url_hash = hashlib.sha256(safe_img_url.encode("utf-8")).hexdigest()[:8]
+
+    raw_name = re.sub(r'[\\/*?:"<>|]', "", Path(unquoted_path).name)
+    if not raw_name or "." not in raw_name:
+        filename = f"image_{url_hash}.jpg"
+    else:
+        name_path = Path(raw_name)
+        filename = f"{name_path.stem}_{url_hash}{name_path.suffix}"
+    local_img_path = image_dir / filename
     return img_url, filename, local_img_path, safe_img_url
 
 
 def _download_single_image(img_url: str, safe_img_url: str, local_img_path: Path) -> bool:
     if local_img_path.exists():
         return True
-    try:
+
+    def _attempt() -> None:
+        headers = _default_headers(_with_sec_user_agent(safe_img_url, {"User-Agent": USER_AGENT}))
         with httpx.Client(
             follow_redirects=True,
             timeout=DOWNLOAD_TIMEOUT,
             verify=_verify_default(),
         ) as client:
-            response = client.get(safe_img_url, headers={"User-Agent": USER_AGENT})
+            response = client.get(safe_img_url, headers=headers)
             response.raise_for_status()
             local_img_path.write_bytes(response.content)
+
+    try:
+        _request_with_retry(_attempt, url=safe_img_url)
         return True
     except Exception as e:
-        logger.warning(f"Failed to download image {img_url}: {e}")
+        logger.warning(f"Failed to download image {redact(img_url)}: {redact(str(e))}")
         return False
 
 

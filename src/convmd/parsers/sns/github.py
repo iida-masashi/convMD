@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from convmd.core.http import get_json
-from convmd.core.utils import generate_frontmatter, sanitize_filename
+from convmd.core.utils import generate_frontmatter, sanitize_filename, unique_output_path
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +30,7 @@ def _api(endpoint: str) -> Any | None:
 def _save_md(title: str, url: str, tags: list[str], body: str, output_dir: Path) -> Path:
     fm = generate_frontmatter(title, url, tags=tags)
     safe = sanitize_filename(title)
-    path = output_dir / f"{safe}.md"
+    path = unique_output_path(output_dir, safe, url)
     path.write_text(fm + body, encoding="utf-8")
     logger.info(f"Saved GitHub content to {path}")
     return path
@@ -70,16 +70,17 @@ def convert_github_issue(owner: str, repo: str, num: str, output_dir: Path) -> P
 
 def convert_github(url: str, output_dir: Path) -> Path | None:
     """Route github.com URLs to README / issue / discussion handlers."""
-    issue_m = re.match(r"https?://github\.com/([^/]+)/([^/]+)/issues/(\d+)", url)
+    clean_url = url.split("?", 1)[0].split("#", 1)[0]
+    issue_m = re.match(r"https?://github\.com/([^/]+)/([^/]+)/issues/(\d+)", clean_url)
     if issue_m:
         return convert_github_issue(issue_m.group(1), issue_m.group(2), issue_m.group(3), output_dir)
 
-    pr_m = re.match(r"https?://github\.com/([^/]+)/([^/]+)/pull/(\d+)", url)
+    pr_m = re.match(r"https?://github\.com/([^/]+)/([^/]+)/pull/(\d+)", clean_url)
     if pr_m:
         # GitHub treats PRs as issues for the comments/body endpoint.
         return convert_github_issue(pr_m.group(1), pr_m.group(2), pr_m.group(3), output_dir)
 
-    repo_m = re.match(r"https?://github\.com/([^/]+)/([^/]+)/?$", url)
+    repo_m = re.match(r"https?://github\.com/([^/]+)/([^/]+)/?$", clean_url)
     if repo_m:
         return convert_github_readme(repo_m.group(1), repo_m.group(2), output_dir)
 

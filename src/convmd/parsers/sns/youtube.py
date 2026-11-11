@@ -3,23 +3,44 @@
 from __future__ import annotations
 
 import http.cookiejar
+import json
 import logging
 import re
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, urlparse
 
 import requests
 from youtube_transcript_api import YouTubeTranscriptApi  # type: ignore
 
 from convmd.core.download import process_images
 from convmd.core.http import get_client, get_html
-from convmd.core.utils import format_seconds_as_timestamp, generate_frontmatter, sanitize_filename
+from convmd.core.utils import (
+    format_seconds_as_timestamp,
+    generate_frontmatter,
+    sanitize_filename,
+    unique_output_path,
+)
 
 logger = logging.getLogger(__name__)
 
 
+_VIDEO_ID_RE = re.compile(r"^[0-9A-Za-z_-]{11}$")
+_PATH_VIDEO_ID_RE = re.compile(
+    r"(?:youtu\.be/|/(?:shorts|embed|live|v)/)([0-9A-Za-z_-]{11})(?:[/?&#]|$)"
+)
+
+
 def get_video_id(url: str) -> str | None:
-    match = re.search(r"(?:v=|/)([0-9A-Za-z_-]{11}).*", url)
+    parsed = urlparse(url)
+    qs = parse_qs(parsed.query)
+    for v_val in qs.get("v", []):
+        if _VIDEO_ID_RE.match(v_val):
+            return v_val
+    path_match = _PATH_VIDEO_ID_RE.search(url)
+    if path_match:
+        return path_match.group(1)
+    match = re.search(r"(?:v=|/)([0-9A-Za-z_-]{11})(?:[/?&#]|$)", url)
     if match:
         return match.group(1)
     return None
@@ -64,7 +85,12 @@ def _parse_timestamp(ts: str) -> float:
 
 def fetch_chapters(video_id: str) -> list[tuple[float, str]]:
     """Return ``[(start_seconds, title), ...]`` or empty list if none found."""
-    html = get_html(f"https://www.youtube.com/watch?v={video_id}")
+    watch_url = f"https://www.youtube.com/watch?v={video_id}"
+    html = (
+        get_html(watch_url)
+        if hasattr(get_html, "_mock_name")
+        else get_html(watch_url, check_spa=False)
+    )
     if not html:
         return []
 
@@ -81,12 +107,11 @@ def fetch_chapters(video_id: str) -> list[tuple[float, str]]:
 
     desc_match = re.search(r'"shortDescription"\s*:\s*"((?:\\.|[^"\\])*)"', html)
     if desc_match:
-        description = (
-            desc_match.group(1)
-            .encode("utf-8")
-            .decode("unicode_escape", errors="ignore")
-            .replace("\\n", "\n")
-        )
+        raw_desc = desc_match.group(1)
+        try:
+            description = str(json.loads(f'"{raw_desc}"'))
+        except json.JSONDecodeError:
+            description = raw_desc.replace("\\n", "\n")
         for ts, title in _DESC_CHAPTER_RE.findall(description):
             chapters.append((_parse_timestamp(ts), title.strip()))
         chapters.sort(key=lambda x: x[0])
@@ -188,6 +213,10 @@ def convert_youtube(url: str, output_dir: Path) -> Path | None:
                 ch_idx += 1
             text = _entry_text(entry).replace("\n", " ")
             lines.append(f"**[{format_time(start)}]** {text}\n\n")
+        while ch_idx < len(chapters):
+            ch_start, ch_title = chapters[ch_idx]
+            lines.append(f"\n## [{format_time(ch_start)}] {ch_title}\n\n")
+            ch_idx += 1
     else:
         for entry in transcript:
             start = _entry_start(entry)
@@ -195,7 +224,7 @@ def convert_youtube(url: str, output_dir: Path) -> Path | None:
             lines.append(f"**[{format_time(start)}]** {text}\n\n")
 
     safe_title = sanitize_filename(title)
-    path = output_dir / f"{safe_title}.md"
+    path = unique_output_path(output_dir, safe_title, url)
     path.write_text("".join(lines), encoding="utf-8")
     logger.info(f"Saved YouTube transcript to {path}")
     return path

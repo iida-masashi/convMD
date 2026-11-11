@@ -81,11 +81,13 @@ def apply_obsidian_links(
     *,
     vault_path: Path | None = None,
     tag_similarity_cutoff: float = 0.85,
+    existing_vault_tags: set[str] | None = None,
 ) -> Path | None:
     """Auto-link important keywords as [[wikilinks]] and inject tags.
 
-    When ``vault_path`` is provided, generated tags are normalized against the
-    set of tags already present in the vault before being injected.
+    When ``vault_path`` or ``existing_vault_tags`` is provided, generated tags
+    are normalized against the set of tags already present in the vault before
+    being injected.
     """
     if not gemini.is_configured():
         return None
@@ -104,32 +106,49 @@ def apply_obsidian_links(
 
     # Extract tags from the end
     tags = []
-    lines = text.strip().split('\n')
-    if lines and lines[-1].startswith('TAGS:'):
+    lines = text.strip().splitlines()
+    if lines and lines[-1].startswith("TAGS:"):
         tag_line = lines.pop()
-        raw_tags = tag_line.replace('TAGS:', '').split(',')
+        raw_tags = tag_line.replace("TAGS:", "").split(",")
         tags = [t.strip() for t in raw_tags if t.strip()]
-        text = '\n'.join(lines)
+        text = "\n".join(lines)
 
-    if tags and vault_path is not None:
+    if tags and (existing_vault_tags is not None or vault_path is not None):
         from convmd.integrations.vault_tags import normalize_tags, scan_vault_tags
 
-        existing = scan_vault_tags(vault_path)
+        existing = (
+            existing_vault_tags
+            if existing_vault_tags is not None
+            else scan_vault_tags(vault_path)  # type: ignore[arg-type]
+        )
         tags = normalize_tags(tags, existing, cutoff=tag_similarity_cutoff)
 
     # Inject tags into frontmatter
     if tags:
-        # We need to inject tags properly into YAML array format
         tag_yaml_items = [f'  - "{t}"' for t in tags]
         tag_yaml_block = "\n".join(tag_yaml_items) + "\n"
 
-        # Simple injection assuming basic YAML format
-        # Case 1: tags array already exists
-        if "tags:\n" in text:
-            text = re.sub(r'(tags:\n(?:[ \t]+-[^\n]*\n)*)', r'\1' + tag_yaml_block, text, count=1)
-        # Case 2: frontmatter exists but no tags array yet
-        elif "---\n" in text:
-            text = text.replace("---\n", f"---\ntags:\n{tag_yaml_block}", 1)
+        # Case 1: empty tags array `tags: []` already exists in frontmatter
+        if re.search(r"^tags:\s*\[\s*\]\r?$", text, re.MULTILINE):
+            text = re.sub(
+                r"^tags:\s*\[\s*\]\r?\n",
+                f"tags:\n{tag_yaml_block}",
+                text,
+                count=1,
+                flags=re.MULTILINE,
+            )
+        # Case 2: multi-line tags array already exists
+        elif re.search(r"^tags:\r?\n", text, re.MULTILINE):
+            text = re.sub(
+                r"(^tags:\r?\n(?:[ \t]+-[^\n]*\n)*)",
+                r"\1" + tag_yaml_block,
+                text,
+                count=1,
+                flags=re.MULTILINE,
+            )
+        # Case 3: frontmatter exists but no tags key yet
+        elif text.startswith("---\n") or text.startswith("---\r\n"):
+            text = re.sub(r"^---\r?\n", f"---\ntags:\n{tag_yaml_block}", text, count=1)
 
     out_path.write_text(text + "\n", encoding="utf-8")
     logger.info(f"Auto-Linking completed. Saved to: {out_path}")

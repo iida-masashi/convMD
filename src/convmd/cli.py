@@ -42,15 +42,25 @@ def _resolve_output_dir(args: argparse.Namespace, yaml_defaults: dict[str, objec
     """
     obsidian_vault = getattr(args, "obsidian_vault", None)
     output_dir = getattr(args, "output_dir", None)
+    create_dir = not getattr(args, "dry_run", False)
+    argv_tokens = sys.argv[1:]
 
-    def _is_cli_explicit(name: str, value: object) -> bool:
+    def _has_cli_flag(*flags: str) -> bool:
+        for token in argv_tokens:
+            if token in flags or any(token.startswith(f"{flag}=") for flag in flags):
+                return True
+        return False
+
+    def _is_cli_explicit(name: str, value: object, *flags: str) -> bool:
         if value is None:
             return False
+        if _has_cli_flag(*flags):
+            return True
         yaml_value = yaml_defaults.get(name)
         return yaml_value is None or Path(str(value)) != Path(str(yaml_value))
 
-    vault_explicit = _is_cli_explicit("obsidian_vault", obsidian_vault)
-    output_dir_explicit = _is_cli_explicit("output_dir", output_dir)
+    vault_explicit = _is_cli_explicit("obsidian_vault", obsidian_vault, "--obsidian-vault")
+    output_dir_explicit = _is_cli_explicit("output_dir", output_dir, "--output-dir", "-o")
 
     # A YAML-configured obsidian_vault must not silently override an output_dir the
     # user explicitly typed on the command line (see docs: config precedence is
@@ -58,14 +68,15 @@ def _resolve_output_dir(args: argparse.Namespace, yaml_defaults: dict[str, objec
     # --obsidian-vault on the CLI too, it still wins (explicit beats explicit).
     if obsidian_vault and (vault_explicit or not output_dir_explicit):
         path = Path(obsidian_vault).resolve()
-        path.mkdir(parents=True, exist_ok=True)
+        if create_dir:
+            path.mkdir(parents=True, exist_ok=True)
         return path
     if obsidian_vault and output_dir_explicit:
         logger.warning(
             "Both --output-dir (CLI) and obsidian_vault (config) are set; "
             f"using --output-dir={output_dir} because it was explicit on the command line."
         )
-    return get_output_dir(Path(output_dir) if output_dir else None)
+    return get_output_dir(Path(output_dir) if output_dir else None, create=create_dir)
 
 
 def _sniff_config_flag(argv: list[str]) -> Path | None:

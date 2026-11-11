@@ -179,9 +179,18 @@ def extract_with_llm(
             extra["author"] = author
         if date:
             extra["date"] = date
+        reserved_extra = {
+            "title",
+            "source",
+            "created_at",
+            "tags",
+            "author",
+            "date",
+            "content_markdown",
+        }
         if parsed.model_extra:
             for key, value in parsed.model_extra.items():
-                if value is not None and key not in extra:
+                if value is not None and key not in extra and key not in reserved_extra:
                     extra[key] = value
 
         frontmatter = generate_frontmatter(

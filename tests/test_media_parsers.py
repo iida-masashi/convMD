@@ -112,6 +112,32 @@ def test_wikipedia_fetch_failure(_mock_get, tmp_path):
     assert wikipedia.convert_wikipedia("https://ja.wikipedia.org/wiki/Test", tmp_path) is None
 
 
+@patch("convmd.parsers.media.wikipedia.process_images", side_effect=lambda body, *_a, **_k: body)
+@patch("convmd.parsers.media.wikipedia.get_html")
+def test_wikipedia_mobile_url_slash_title_and_infobox_preserved(mock_get_html, _mock_imgs, tmp_path):
+    mock_get_html.return_value = """
+    <html><body>
+      <div id="mw-navigation">Nav chrome</div>
+      <div id="mw-content-text">
+        <div class="mw-parser-output">
+          <table class="infobox"><tr><th>Protocol</th><td>TCP/IP</td></tr></table>
+          <p>Article body text.</p>
+          <div class="reflist">References here</div>
+        </div>
+      </div>
+    </body></html>
+    """
+    out = wikipedia.convert_wikipedia("https://ja.m.wikipedia.org/wiki/TCP/IP", tmp_path)
+    assert out is not None
+    mock_get_html.assert_called_once()
+    assert mock_get_html.call_args[0][0] == "https://ja.wikipedia.org/wiki/TCP/IP"
+    text = out.read_text(encoding="utf-8")
+    assert "TCP/IP" in text
+    assert "Protocol" in text
+    assert "Nav chrome" not in text
+    assert "References here" not in text
+
+
 # --- Hatena ---
 
 @patch("convmd.parsers.media.hatena.process_images", side_effect=lambda body, *_a, **_k: body)
@@ -228,6 +254,41 @@ def test_podcast_episode_entries_extracts_enclosures():
     assert entries[0] == ("Ep1", "https://x/ep1.mp3")
 
 
+def test_podcast_atom_feed_and_source_url_preservation(tmp_path):
+    atom = """<?xml version="1.0"?>
+    <feed xmlns="http://www.w3.org/2005/Atom">
+      <entry>
+        <title>Atom Episode 1</title>
+        <link rel="enclosure" href="https://example.com/audio/ep1.m4a" />
+      </entry>
+    </feed>
+    """
+    entries = podcast._episode_entries(atom, limit=5)
+    assert entries == [("Atom Episode 1", "https://example.com/audio/ep1.m4a")]
+
+    fake_segments = [MagicMock(start=0.0, text="atom transcript")]
+    info = MagicMock(language="ja", language_probability=0.99)
+    mock_inst = MagicMock()
+    mock_inst.transcribe.return_value = (iter(fake_segments), info)
+
+    def fake_download(_url, dest):
+        dest.write_bytes(b"\x00")
+        return True
+
+    with (
+        patch("convmd.parsers.media.podcast.get_html", return_value=atom),
+        patch("convmd.parsers.media.podcast.download_binary", side_effect=fake_download),
+        patch("faster_whisper.WhisperModel", return_value=mock_inst),
+    ):
+        out = podcast.convert_podcast("https://example.com/feed.xml", tmp_path, limit=1)
+
+    assert out is not None
+    text = out.read_text(encoding="utf-8")
+    assert 'source: "https://example.com/audio/ep1.m4a"' in text
+    assert 'title: "Atom Episode 1"' in text
+    assert "file://" not in text
+
+
 def test_podcast_episode_entries_parse_error_returns_empty():
     assert podcast._episode_entries("<not xml", limit=5) == []
 
@@ -342,3 +403,42 @@ def test_speakerdeck_no_html(_mock_get, tmp_path):
 )
 def test_speakerdeck_no_slides(_mock_get, tmp_path):
     assert speakerdeck.convert_speakerdeck("https://speakerdeck.com/u/d", tmp_path) is None
+
+
+def test_youtube_video_id_and_japanese_chapters():
+    from convmd.parsers.sns import youtube
+
+    assert (
+        youtube.get_video_id("https://www.youtube.com/watch?feature=shared&v=dQw4w9WgXcQ")
+        == "dQw4w9WgXcQ"
+    )
+    assert youtube.get_video_id("https://www.youtube.com/shorts/dQw4w9WgXcQ?si=123") == "dQw4w9WgXcQ"
+
+    fake_html = r'{"shortDescription":"0:00 イントロダクション\n1:25 本編の解説"}'
+    with patch("convmd.parsers.sns.youtube.get_html", return_value=fake_html):
+        chapters = youtube.fetch_chapters("dQw4w9WgXcQ")
+    assert chapters == [(0.0, "イントロダクション"), (85.0, "本編の解説")]
+
+
+def test_hackernews_strip_html_preserves_full_href_and_qiita_zenn_strip_query(tmp_path):
+    from convmd.parsers.sns import github, hackernews
+
+    html_comment = (
+        'Check <a href="https://example.com/very/long/path/to/document" rel="nofollow">'
+        "https://example.com/very/lo...</a> for details."
+    )
+    cleaned = hackernews._strip_html(html_comment)
+    assert "https://example.com/very/long/path/to/document" in cleaned
+    assert "..." not in cleaned
+
+    with patch("convmd.parsers.media.qiita.convert_qiita_article") as mock_qiita_art:
+        qiita.convert_qiita("https://qiita.com/items/abc12345?utm_source=test", tmp_path)
+        mock_qiita_art.assert_called_once_with("abc12345", tmp_path)
+
+    with patch("convmd.parsers.media.zenn.convert_zenn_article") as mock_zenn_art:
+        zenn.convert_zenn("https://zenn.dev/u/articles/slug123?utm_medium=social", tmp_path)
+        mock_zenn_art.assert_called_once_with("u", "slug123", tmp_path)
+
+    with patch("convmd.parsers.sns.github.convert_github_readme") as mock_gh_readme:
+        github.convert_github("https://github.com/owner/repo?tab=readme-ov-file", tmp_path)
+        mock_gh_readme.assert_called_once_with("owner", "repo", tmp_path)

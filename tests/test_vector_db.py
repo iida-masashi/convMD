@@ -105,6 +105,27 @@ def test_upsert_document_extracts_frontmatter_and_adds_chunks(tmp_path):
     assert kwargs["metadatas"][0]["original_url"] == "https://example.com"
 
 
+def test_upsert_document_uses_unique_chunk_ids_across_subdirectories(tmp_path):
+    manager, mock_collection = _make_manager(tmp_path)
+    p1 = tmp_path / "dir1" / "index.md"
+    p2 = tmp_path / "dir2" / "index.md"
+    with patch("convmd.core.vector_db.is_configured", return_value=True):
+        manager.upsert_document(p1, "chunk one")
+        manager.upsert_document(p2, "chunk two")
+    ids1 = mock_collection.add.call_args_list[0][1]["ids"]
+    ids2 = mock_collection.add.call_args_list[1][1]["ids"]
+    assert ids1 != ids2
+
+
+def test_upsert_document_rolls_back_when_embedding_failed(tmp_path):
+    manager, mock_collection = _make_manager(tmp_path)
+    manager.embed_fn.last_call_failed = True
+    with patch("convmd.core.vector_db.is_configured", return_value=True):
+        manager.upsert_document(tmp_path / "a.md", "chunk content")
+    # add was called, followed by delete(ids=...) rollback
+    assert mock_collection.delete.call_count >= 2
+
+
 def test_upsert_document_no_chunks_skips_add(tmp_path):
     manager, mock_collection = _make_manager(tmp_path)
     with patch("convmd.core.vector_db.is_configured", return_value=True):

@@ -55,10 +55,10 @@ def test_process_images_encoding(mock_client_class, tmp_path):
 
     new_md = process_images(md_content, base_url, output_dir)
 
-    # Check if link was replaced correctly
-    assert "![alt](images/樫原神社１.jpg)" in new_md
-    # Check if file exists
-    assert (output_dir / "images" / "樫原神社１.jpg").exists()
+    # Check if link was replaced with URL-hashed filename and file exists
+    files = list((output_dir / "images").glob("樫原神社１_*.jpg"))
+    assert len(files) == 1
+    assert f"![alt](images/{files[0].name})" in new_md
 
 
 @patch("convmd.core.download.httpx.Client")
@@ -80,9 +80,33 @@ def test_process_images_double_encoding(mock_client_class, tmp_path):
     new_md = process_images(md_content, base_url, output_dir)
 
     # It should not be double encoded to %25E5...
-    # The filename should be unquoted
-    assert "![alt](images/大生神社.jpg)" in new_md
-    assert (output_dir / "images" / "大生神社.jpg").exists()
+    # The filename should be unquoted with hash suffix
+    files = list((output_dir / "images").glob("大生神社_*.jpg"))
+    assert len(files) == 1
+    assert f"![alt](images/{files[0].name})" in new_md
+
+
+@patch("convmd.core.download.httpx.Client")
+def test_process_images_same_basename_different_urls_no_collision(mock_client_class, tmp_path):
+    mock_client_instance = MagicMock()
+    mock_client_instance.__enter__.return_value = mock_client_instance
+
+    def fake_get(url, **_kwargs):
+        resp = MagicMock()
+        resp.content = f"data-from-{url}".encode("utf-8")
+        return resp
+
+    mock_client_instance.get.side_effect = fake_get
+    mock_client_class.return_value = mock_client_instance
+
+    md1 = process_images("![t1](https://img.youtube.com/vi/AAA/maxresdefault.jpg)", "https://img.youtube.com", tmp_path)
+    md2 = process_images("![t2](https://img.youtube.com/vi/BBB/maxresdefault.jpg)", "https://img.youtube.com", tmp_path)
+
+    assert md1 != md2
+    saved = list((tmp_path / "images").glob("maxresdefault_*.jpg"))
+    assert len(saved) == 2
+    contents = {p.read_bytes() for p in saved}
+    assert len(contents) == 2
 
 
 def test_sanitize_filename():

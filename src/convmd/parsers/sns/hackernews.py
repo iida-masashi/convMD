@@ -8,7 +8,7 @@ import re
 from pathlib import Path
 
 from convmd.core.http import get_json
-from convmd.core.utils import generate_frontmatter, sanitize_filename
+from convmd.core.utils import generate_frontmatter, sanitize_filename, unique_output_path
 
 logger = logging.getLogger(__name__)
 
@@ -20,6 +20,12 @@ def _fetch_item(item_id: int) -> dict | None:
 
 
 def _strip_html(text: str) -> str:
+    text = re.sub(
+        r'<a\s+[^>]*href=["\']([^"\']+)["\'][^>]*>.*?</a>',
+        lambda m: html.unescape(m.group(1)),
+        text,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
     text = re.sub(r"<p[^>]*>", "\n\n", text, flags=re.IGNORECASE)
     text = re.sub(r"<[^>]+>", "", text)
     return html.unescape(text).strip()
@@ -69,7 +75,7 @@ def convert_hackernews(url: str, output_dir: Path, *, comment_limit: int = 15) -
             lines.append(_render_comment(kid, 0, comment_limit))
 
     safe = sanitize_filename(title)
-    path = output_dir / f"{safe}.md"
+    path = unique_output_path(output_dir, safe, perma)
     path.write_text("".join(lines), encoding="utf-8")
     logger.info(f"Saved Hacker News thread to {path}")
     return path

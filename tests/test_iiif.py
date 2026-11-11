@@ -24,7 +24,9 @@ def test_process_iiif_manifest_success(mock_transcribe, mock_download, mock_get,
     image_dir = tmp_path / "images"
     manifest_url = "http://example.com/manifest.json"
 
-    markdown_result = process_iiif_manifest(manifest_url, image_dir)
+    markdown_result = process_iiif_manifest(
+        manifest_url, image_dir, ocr_prompt="Transcribe text"
+    )
 
     assert "![[images/page_0001.jpg]]" in markdown_result
     assert "> Mocked OCR text" in markdown_result
@@ -34,6 +36,32 @@ def test_process_iiif_manifest_success(mock_transcribe, mock_download, mock_get,
         "http://example.com/img1.jpg", image_dir / "page_0001.jpg"
     )
     mock_transcribe.assert_called_once()
+
+
+@patch("convmd.core.iiif.httpx.get")
+@patch("convmd.core.iiif.download_image")
+@patch("convmd.core.iiif.transcribe_image_with_gemini")
+@patch.dict("os.environ", {"GEMINI_API_KEY": "fake_key"})
+def test_process_iiif_manifest_skips_ocr_when_ocr_prompt_is_none(
+    mock_transcribe, mock_download, mock_get, tmp_path
+):
+    mock_response = MagicMock()
+    mock_response.status_code = 200
+    mock_response.json.return_value = {
+        "sequences": [
+            {"canvases": [{"images": [{"resource": {"@id": "http://example.com/img1.jpg"}}]}]}
+        ]
+    }
+    mock_get.return_value = mock_response
+
+    image_dir = tmp_path / "images"
+    markdown_result = process_iiif_manifest(
+        "http://example.com/manifest.json", image_dir, ocr_prompt=None
+    )
+
+    assert "![[images/page_0001.jpg]]" in markdown_result
+    mock_download.assert_called_once()
+    mock_transcribe.assert_not_called()
 
 
 @patch("convmd.core.iiif.httpx.get")
@@ -74,7 +102,10 @@ def test_process_iiif_manifest_preserves_page_order_in_parallel(
 
     image_dir = tmp_path / "images"
     markdown_result = process_iiif_manifest(
-        "http://example.com/manifest.json", image_dir, max_workers=3
+        "http://example.com/manifest.json",
+        image_dir,
+        ocr_prompt="Transcribe text",
+        max_workers=3,
     )
 
     p1 = markdown_result.index("![[images/page_0001.jpg]]")

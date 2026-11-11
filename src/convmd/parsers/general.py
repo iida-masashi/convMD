@@ -81,13 +81,36 @@ def _extract_with_readability(html: str) -> tuple[str, str]:
     return md_body, title
 
 
-def convert_general_website(url: str, output_dir: Path, render_js: bool = False) -> Path | None:
+def convert_general_website(
+    url: str,
+    output_dir: Path,
+    render_js: bool = False,
+    *,
+    workers: int = 4,
+) -> Path | None:
     """Fetch a general URL, extract main content via Trafilatura (with Readability
     fallback), and save it as a Markdown file with local images.
     """
     logger.info(f"Processing {url} with general web engine...")
     raw_content = fetch_html(url, render_js=render_js)
     if not raw_content:
+        from convmd.core.http import pop_detected_pdf
+
+        pdf_bytes = pop_detected_pdf(url)
+        if pdf_bytes is not None:
+            import tempfile
+            import urllib.parse
+
+            from convmd.parsers.office import convert_office_file
+
+            raw_name = Path(urllib.parse.unquote(urlparse(url).path)).name
+            if not raw_name.lower().endswith(".pdf"):
+                raw_name = f"{raw_name or 'document'}.pdf"
+            with tempfile.TemporaryDirectory() as td:
+                local = Path(td) / raw_name
+                local.write_bytes(pdf_bytes)
+                return convert_office_file(local, output_dir, source_url=url, workers=workers)
+
         logger.error(f"Failed to retrieve content for {url}")
         return None
 
@@ -117,7 +140,7 @@ def convert_general_website(url: str, output_dir: Path, render_js: bool = False)
 
     # Download images and update links
     logger.info("Downloading images and updating links...")
-    md_body = process_images(md_body, url, output_dir)
+    md_body = process_images(md_body, url, output_dir, max_workers=workers)
 
     # If the extracted body is extremely short, return None to trigger AI fallback in routing.py
     if len(md_body.strip()) < 100:

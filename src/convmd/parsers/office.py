@@ -5,7 +5,7 @@ from pathlib import Path
 import anydoc
 from markitdown import MarkItDown
 
-from convmd.core.utils import generate_frontmatter, sanitize_filename
+from convmd.core.utils import generate_frontmatter, sanitize_filename, unique_output_path
 
 logger = logging.getLogger(__name__)
 
@@ -174,6 +174,7 @@ def convert_office_file(
     schema: str | None = None,
     source_url: str | None = None,
     pdf_engine: str = "auto",
+    workers: int = 4,
 ) -> Path | None:
     """
     Converts local Office files (PPTX, XLSX, DOCX, PDF, etc.) to Markdown
@@ -204,7 +205,11 @@ def convert_office_file(
                 logger.info(
                     f"Falling back to Gemini multimodal PDF transcription for {file_path.name}..."
                 )
-                ocr_text = gemini.transcribe_pdf(file_path)
+                ocr_text = (
+                    gemini.transcribe_pdf(file_path, max_workers=workers)
+                    if workers != 4
+                    else gemini.transcribe_pdf(file_path)
+                )
                 if ocr_text.strip():
                     md_content = ocr_text
                     used_pdf_ocr = True
@@ -214,27 +219,47 @@ def convert_office_file(
             # from every available engine, likely a broken embedded-font ToUnicode map).
             return None
 
-        if ai_extract:
+        if ai_extract and (not used_pdf_ocr or schema is not None):
             from convmd.core.llm_extractor import extract_with_llm
 
             logger.info(f"Applying AI autonomous extraction to {file_path.name} content...")
-            return extract_with_llm(
+            extracted_path = extract_with_llm(
                 md_content,
                 output_dir,
                 url=source_url or str(file_path.resolve()),
                 schema=schema,
             )
+            if extracted_path and used_pdf_ocr:
+                # Source was AI OCR output, not a raw text layer; warn explicitly.
+                text = extracted_path.read_text(encoding="utf-8")
+                warning = (
+                    "> [!warning] 要検証（スキャンPDF OCR経由のAI構造化）\n"
+                    "> 原典PDFにテキスト層が存在しないため、AI OCR出力をもとに構造化しています。"
+                    "数値の自動照合対象もOCR結果であるため、引用前に必ず原典PDFの紙面を確認してください。\n\n"
+                )
+                end_fm = text.find("\n---\n", 3)
+                if end_fm != -1:
+                    pos = end_fm + len("\n---\n")
+                    text = text[:pos] + "\n" + warning + text[pos:].lstrip("\n")
+                    extracted_path.write_text(text, encoding="utf-8")
+            return extracted_path
 
         safe_title = sanitize_filename(file_path.stem)
-        filename = f"{safe_title}.md"
-        out_path = output_dir / filename
+        effective_source = source_url or str(file_path.resolve())
+        out_path = unique_output_path(output_dir, safe_title, effective_source)
 
         tags = ["web_clip" if source_url else "local_file", "office"]
         if used_pdf_ocr:
             tags.append("ocr")
+            ocr_notice = (
+                "> [!warning] 要検証（AI OCR文字起こし）\n"
+                "> 原典PDFからテキスト抽出ができなかったため、Gemini マルチモーダルOCRにより文字起こししています。"
+                "数値・固有名詞は原典PDFの紙面と照合してください。\n\n"
+            )
+            md_content = ocr_notice + md_content
         frontmatter = generate_frontmatter(
             title=file_path.name,
-            url=source_url or str(file_path.resolve()),
+            url=effective_source,
             tags=tags,
             extra={"evidence_type": "ai_mediated"} if used_pdf_ocr else None,
         )

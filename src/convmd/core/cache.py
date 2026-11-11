@@ -5,6 +5,7 @@ from __future__ import annotations
 import difflib
 import hashlib
 import logging
+import re
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -45,8 +46,21 @@ def _conn(output_dir: Path) -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
+_CREATED_AT_RE = re.compile(r"^created_at:\s*.*?\r?\n", re.MULTILINE)
+
+
+def normalize_for_hash(text: str) -> str:
+    """Strip dynamic ``created_at:`` from leading YAML frontmatter before hashing/diffing."""
+    if text.startswith("---"):
+        end = text.find("\n---", 3)
+        if end != -1:
+            fm = _CREATED_AT_RE.sub("", text[: end + 4])
+            return fm + text[end + 4 :]
+    return text
+
+
 def hash_text(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+    return hashlib.sha256(normalize_for_hash(text).encode("utf-8")).hexdigest()
 
 
 def get_validators(output_dir: Path, url: str) -> tuple[str | None, str | None]:
@@ -100,11 +114,13 @@ def record(
 
 def diff(previous_body: str, new_body: str, *, url: str) -> str | None:
     """Return a unified diff string, or None if the bodies are identical."""
-    if previous_body == new_body:
+    norm_prev = normalize_for_hash(previous_body)
+    norm_new = normalize_for_hash(new_body)
+    if norm_prev == norm_new:
         return None
     diff_lines = difflib.unified_diff(
-        previous_body.splitlines(),
-        new_body.splitlines(),
+        norm_prev.splitlines(),
+        norm_new.splitlines(),
         fromfile=f"{url} (previous)",
         tofile=f"{url} (current)",
         lineterm="",

@@ -12,6 +12,17 @@ def test_parse_frontmatter():
     assert body.strip() == "body"
 
 
+def test_parse_frontmatter_multiline_tags_and_crlf():
+    text = (
+        '---\r\ntitle: "Multi"\r\ncreated_at: "2026-03-01T00:00:00Z"\r\n'
+        'tags:\r\n  - "tag1"\r\n  - "tag2"\r\n---\r\n\r\nbody\r\n'
+    )
+    fm, body = _parse_frontmatter(text)
+    assert fm["title"] == "Multi"
+    assert fm["tags"] == ["tag1", "tag2"]
+    assert body.strip() == "body"
+
+
 def test_json_export(tmp_path):
     md_a = tmp_path / "a.md"
     md_a.write_text('---\ntitle: "Alpha"\ntags: [x]\n---\n\nbody A\n', encoding="utf-8")

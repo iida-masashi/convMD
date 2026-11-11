@@ -58,6 +58,8 @@ def get_html_with_browser4(url: str, timeout: float) -> str | None:
                 cwd=cwd,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=timeout_s,
             )
             if goto.returncode != 0:
@@ -74,6 +76,8 @@ def get_html_with_browser4(url: str, timeout: float) -> str | None:
                 cwd=cwd,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=timeout_s,
             )
             if capture.returncode != 0:
@@ -87,6 +91,8 @@ def get_html_with_browser4(url: str, timeout: float) -> str | None:
                 cwd=cwd,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=timeout_s,
             )
             if export.returncode != 0 or not html_path.exists():
@@ -108,5 +114,7 @@ def get_html_with_browser4(url: str, timeout: float) -> str | None:
                 cwd=cwd,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=timeout_s,
             )

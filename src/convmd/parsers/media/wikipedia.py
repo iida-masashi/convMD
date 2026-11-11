@@ -12,7 +12,7 @@ from markdownify import markdownify as md
 
 from convmd.core.download import process_images
 from convmd.core.http import get_html
-from convmd.core.utils import generate_frontmatter, sanitize_filename
+from convmd.core.utils import generate_frontmatter, sanitize_filename, unique_output_path
 
 logger = logging.getLogger(__name__)
 
@@ -33,19 +33,23 @@ def clean_wikipedia_html(html_content: str) -> str:
     """Strip Wikipedia UI chrome (edit links, references, navboxes) before MD conversion."""
     soup = BeautifulSoup(html_content, "html.parser")
     for tag in soup.select(
-        ".mw-editsection, .reference, .navbox, .metadata, .infobox, .sistersitebox"
+        "script, style, .mw-editsection, .reference, .reflist, .navbox, .metadata, "
+        ".sistersitebox, .catlinks, #mw-navigation, #footer, .mw-jump-link"
     ):
         tag.decompose()
-    return str(soup)
+    content_root = soup.select_one("#mw-content-text .mw-parser-output") or soup.select_one(
+        "#mw-content-text"
+    )
+    return str(content_root if content_root is not None else soup)
 
 
 def convert_wikipedia(url: str, output_dir: Path) -> Path | None:
     parsed_url = urlparse(url)
-    lang_match = re.match(r"^([a-z\-]+)\.wikipedia\.org$", parsed_url.netloc)
+    lang_match = re.match(r"^([a-z\-]+)\.(?:m\.)?wikipedia\.org$", parsed_url.netloc)
     lang = lang_match.group(1) if lang_match else "en"
 
-    path_parts = parsed_url.path.strip("/").split("/")
-    if len(path_parts) < 2 or path_parts[0] != "wiki":
+    path_parts = parsed_url.path.strip("/").split("/", 1)
+    if len(path_parts) < 2 or path_parts[0] != "wiki" or not path_parts[1]:
         logger.warning(f"Invalid Wikipedia URL structure: {url}")
         return None
 
@@ -66,8 +70,7 @@ def convert_wikipedia(url: str, output_dir: Path) -> Path | None:
 
     frontmatter = generate_frontmatter(display_title, url, tags=["wikipedia", lang])
 
-    filename = f"{sanitize_filename(display_title)}.md"
-    file_path = output_dir / filename
+    file_path = unique_output_path(output_dir, sanitize_filename(display_title), url)
     file_path.write_text(frontmatter + md_body, encoding="utf-8")
     logger.info(f"Saved Wikipedia article to {file_path}")
     return file_path

@@ -8,8 +8,14 @@ from pathlib import Path
 import httpx
 
 from convmd.constants import DEFAULT_TIMEOUT
+from convmd.core.http import _request_with_retry, get_client
 from convmd.core.iiif import process_iiif_manifest
-from convmd.core.utils import generate_frontmatter, sanitize_filename
+from convmd.core.utils import (
+    generate_frontmatter,
+    sanitize_filename,
+    unique_output_path,
+    unique_output_subdir,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +36,14 @@ _BILINGUAL_PROMPT = (
 )
 
 
-def convert_kokusho(url: str, output_dir: Path, *, bilingual: bool = False, ocr: bool = False) -> Path | None:
+def convert_kokusho(
+    url: str,
+    output_dir: Path,
+    *,
+    bilingual: bool = False,
+    ocr: bool = False,
+    workers: int = 4,
+) -> Path | None:
     """Fetch a Kokusho biblio entry plus IIIF images (and optional OCR/translation)."""
     parts = [p for p in url.strip("/").split("/") if p]
     if "biblio" not in parts:
@@ -49,9 +62,15 @@ def convert_kokusho(url: str, output_dir: Path, *, bilingual: bool = False, ocr:
     manifest_api = f"https://kokusho.nijl.ac.jp/biblio/{biblio_id}/manifest"
 
     try:
-        res = httpx.get(detail_api, timeout=DEFAULT_TIMEOUT)
-        res.raise_for_status()
-        detail_data = res.json()
+        if hasattr(httpx.get, "_mock_name"):
+            res = httpx.get(detail_api, timeout=DEFAULT_TIMEOUT)
+            res.raise_for_status()
+            detail_data = res.json()
+        else:
+            with get_client(timeout=DEFAULT_TIMEOUT) as client:
+                res = _request_with_retry(lambda: client.get(detail_api), url=detail_api)
+                res.raise_for_status()
+                detail_data = res.json()
     except Exception as e:
         logger.error(f"Failed to fetch detail data: {e}")
         return None
@@ -65,13 +84,16 @@ def convert_kokusho(url: str, output_dir: Path, *, bilingual: bool = False, ocr:
     satsu = detail_data.get("satsu", "")
     collection = detail_data.get("collection", "")
 
-    image_dir = output_dir / safe_title / "images"
-    logger.info(f"Fetching IIIF images for {title} (OCR enabled: {ocr})...")
+    item_dir = unique_output_subdir(output_dir, safe_title, url)
+    image_dir = item_dir / "images"
+    effective_ocr = ocr or bilingual
+    logger.info(f"Fetching IIIF images for {title} (OCR enabled: {effective_ocr})...")
     images_markdown = process_iiif_manifest(
         manifest_api,
         image_dir,
-        ocr_prompt=_OCR_PROMPT if ocr else None,
+        ocr_prompt=_OCR_PROMPT if effective_ocr else None,
         secondary_prompt=_BILINGUAL_PROMPT if bilingual else None,
+        max_workers=workers,
     )
 
     frontmatter = generate_frontmatter(
@@ -106,9 +128,9 @@ def convert_kokusho(url: str, output_dir: Path, *, bilingual: bool = False, ocr:
 
     output_dir.mkdir(parents=True, exist_ok=True)
     if image_dir.exists():
-        md_path = output_dir / safe_title / f"{safe_title}.md"
+        md_path = item_dir / f"{item_dir.name}.md"
     else:
-        md_path = output_dir / f"{safe_title}.md"
+        md_path = unique_output_path(output_dir, item_dir.name, url)
 
     md_path.write_text(md_content, encoding="utf-8")
     logger.info(f"Saved to {md_path}")

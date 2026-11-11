@@ -51,10 +51,79 @@ _MIN_BODY_CHARS = 100
 def _is_too_small(path: Path) -> bool:
     from convmd.core.utils import body_text
 
+    if path.is_dir():
+        return not any(path.glob("*.md"))
     try:
         return len(body_text(path.read_text(encoding="utf-8", errors="ignore"))) < _MIN_BODY_CHARS
     except OSError:
         return True
+
+
+_NOTE_RESERVED_PATHS = {
+    "search",
+    "explore",
+    "login",
+    "signup",
+    "terms",
+    "privacy",
+    "settings",
+    "hashtag",
+    "topic",
+    "categories",
+    "contests",
+    "magazines",
+    "membership",
+    "info",
+    "help",
+    "faq",
+    "api",
+}
+
+_X_RESERVED_PATHS = {
+    "search",
+    "explore",
+    "home",
+    "i",
+    "hashtag",
+    "settings",
+    "notifications",
+    "messages",
+    "compose",
+    "intent",
+    "login",
+    "signup",
+    "tos",
+    "privacy",
+}
+
+_NO_AI_FALLBACK_DOMAINS = (
+    "x.com",
+    "twitter.com",
+    "youtube.com",
+    "youtu.be",
+    "kokusho.nijl.ac.jp",
+    "digital.archives.go.jp",
+    "dl.ndl.go.jp",
+    "speakerdeck.com",
+)
+
+
+def _allows_ai_fallback(target_url: str, parsed: ParseResult) -> bool:
+    """Return True only for single-article HTML routes where LLM fallback makes sense."""
+    if _is_binary_url(target_url) or _is_edinet_target(target_url):
+        return False
+    if parsed.path.endswith((".rss", ".xml", "/feed", "/rss")):
+        return False
+    if _has_domain(*_NO_AI_FALLBACK_DOMAINS)(parsed):
+        return False
+    parts = [seg for seg in parsed.path.strip("/").split("/") if seg]
+    if _has_domain("note.com")(parsed):
+        if len(parts) == 1 and parts[0].lower() not in _NOTE_RESERVED_PATHS:
+            return False  # multi-file creator profile
+    if _has_domain("qiita.com")(parsed):
+        if "items" not in parts:
+            return False  # multi-file user listing or top page
+    return True
 
 
 def _has_domain(*needles: str) -> Predicate:
@@ -86,18 +155,23 @@ def _route(predicate: Predicate, module: str, func: str, log_message: str | None
 
 
 def _route_note(predicate: Predicate) -> tuple[Predicate, Handler]:
-    def handler(url: str, p: ParseResult, out: Path, _cfg: RunConfig) -> Path | None:
-        parts = p.path.strip("/").split("/")
-        if len(parts) == 1:
+    def handler(url: str, p: ParseResult, out: Path, cfg: RunConfig) -> Path | None:
+        parts = [seg for seg in p.path.strip("/").split("/") if seg]
+        if len(parts) == 1 and parts[0].lower() not in _NOTE_RESERVED_PATHS:
             logger.info("Detected note.com creator profile. Fetching all notes...")
             return cast(
                 "Path | None",
                 _dynamic_call("convmd.parsers.sns.note", "convert_note_com", parts[0], out),
             )
         else:
+            kwargs: dict[str, Any] = {}
+            if getattr(cfg, "render_js", False):
+                kwargs["render_js"] = True
+            if getattr(cfg, "workers", 4) != 4:
+                kwargs["workers"] = cfg.workers
             return cast(
                 "Path | None",
-                _dynamic_call("convmd.parsers.general", "convert_general_website", url, out),
+                _dynamic_call("convmd.parsers.general", "convert_general_website", url, out, **kwargs),
             )
 
     return predicate, handler
@@ -105,15 +179,31 @@ def _route_note(predicate: Predicate) -> tuple[Predicate, Handler]:
 
 def _route_twitter(predicate: Predicate) -> tuple[Predicate, Handler]:
     def handler(url: str, p: ParseResult, out: Path, _cfg: RunConfig) -> Path | None:
-        parts = p.path.strip("/").split("/")
-        if parts:
-            screen_name = parts[0]
-            logger.info(f"Detected X.com account: @{screen_name}. Fetching recent posts via Grok...")
+        parts = [seg for seg in p.path.strip("/").split("/") if seg]
+        if not parts or parts[0].lower() in _X_RESERVED_PATHS:
+            logger.warning(f"Unsupported X/Twitter URL (no account handle): {url}")
+            return None
+        screen_name = parts[0].lstrip("@")
+        if len(parts) >= 3 and parts[1].lower() == "status":
+            status_id = parts[2]
+            logger.info(
+                f"Detected X.com status URL for @{screen_name} ({status_id}). Fetching via Grok..."
+            )
             return cast(
                 "Path | None",
-                _dynamic_call("convmd.parsers.sns.grok", "convert_grok", screen_name, out),
+                _dynamic_call(
+                    "convmd.parsers.sns.grok",
+                    "convert_grok",
+                    screen_name,
+                    out,
+                    status_id=status_id,
+                ),
             )
-        return None
+        logger.info(f"Detected X.com account: @{screen_name}. Fetching recent posts via Grok...")
+        return cast(
+            "Path | None",
+            _dynamic_call("convmd.parsers.sns.grok", "convert_grok", screen_name, out),
+        )
 
     return predicate, handler
 
@@ -158,21 +248,21 @@ def _build_routes() -> list[tuple[Predicate, Handler]]:
             "convmd.parsers.media.kokusho",
             "convert_kokusho",
             "Detected Kokusho Database URL. Processing...",
-            pass_cfg_kwargs=("bilingual", "ocr"),
+            pass_cfg_kwargs=("bilingual", "ocr", "workers"),
         ),
         _route(
             _has_domain("digital.archives.go.jp"),
             "convmd.parsers.media.naj",
             "convert_naj",
             "Detected National Archives of Japan URL. Processing...",
-            pass_cfg_kwargs=("ocr",),
+            pass_cfg_kwargs=("bilingual", "ocr", "workers"),
         ),
         _route(
             _has_domain("dl.ndl.go.jp"),
             "convmd.parsers.media.ndl",
             "convert_ndl",
             "Detected NDL Digital Collection URL. Processing...",
-            pass_cfg_kwargs=("ocr",),
+            pass_cfg_kwargs=("bilingual", "ocr", "workers"),
         ),
         _route(
             _has_domain("github.com"),
@@ -223,14 +313,16 @@ def _build_routes() -> list[tuple[Predicate, Handler]]:
 
     def podcast_handler(url: str, _p: ParseResult, out: Path, cfg: RunConfig) -> Path | None:
         logger.info("Detected RSS feed. Treating as podcast...")
-        _dynamic_call(
-            "convmd.parsers.media.podcast",
-            "convert_podcast",
-            url,
-            out,
-            limit=cfg.podcast_limit,
+        return cast(
+            "Path | None",
+            _dynamic_call(
+                "convmd.parsers.media.podcast",
+                "convert_podcast",
+                url,
+                out,
+                limit=cfg.podcast_limit,
+            ),
         )
-        return None
 
     routes.append((is_rss, podcast_handler))
 
@@ -261,15 +353,21 @@ def _build_routes() -> list[tuple[Predicate, Handler]]:
                 schema=cfg.schema if cfg else None,
                 source_url=url,
                 pdf_engine=cfg.pdf_engine if cfg else "auto",
+                workers=getattr(cfg, "workers", 4) if cfg else 4,
             )
 
     routes.append((is_office_url, office_url_handler))
 
-    def fallback_handler(url: str, _p: ParseResult, out: Path, _cfg: RunConfig) -> Path | None:
+    def fallback_handler(url: str, _p: ParseResult, out: Path, cfg: RunConfig) -> Path | None:
         logger.info("Falling back to general website extraction...")
+        kwargs: dict[str, Any] = {}
+        if getattr(cfg, "render_js", False):
+            kwargs["render_js"] = True
+        if getattr(cfg, "workers", 4) != 4:
+            kwargs["workers"] = cfg.workers
         return cast(
             "Path | None",
-            _dynamic_call("convmd.parsers.general", "convert_general_website", url, out),
+            _dynamic_call("convmd.parsers.general", "convert_general_website", url, out, **kwargs),
         )
 
     routes.append((lambda _p: True, fallback_handler))
@@ -286,60 +384,98 @@ def _routes() -> list[tuple[Predicate, Handler]]:
     return _routes_cache
 
 
+def _convert_detected_pdf_bytes(
+    pdf_bytes: bytes, target_url: str, output_dir: Path, cfg: RunConfig
+) -> Path | None:
+    import tempfile
+    import urllib.parse
+
+    from convmd.parsers.office import convert_office_file
+
+    raw_name = Path(urllib.parse.unquote(urlparse(target_url).path)).name
+    if not raw_name.lower().endswith(".pdf"):
+        raw_name = f"{raw_name or 'document'}.pdf"
+    with tempfile.TemporaryDirectory() as td:
+        local = Path(td) / raw_name
+        local.write_bytes(pdf_bytes)
+        return convert_office_file(
+            local,
+            output_dir,
+            ai_extract=getattr(cfg, "ai_extract", False),
+            ocr=getattr(cfg, "ocr", False),
+            schema=getattr(cfg, "schema", None),
+            source_url=target_url,
+            pdf_engine=getattr(cfg, "pdf_engine", "auto"),
+            workers=getattr(cfg, "workers", 4),
+        )
+
+
 def dispatch_url(target_url: str, output_dir: Path, cfg: RunConfig | None = None) -> Path | None:
     """Dispatch a URL to the first matching parser."""
     if cfg is None:
         cfg = RunConfig(target=target_url, output_dir=output_dir)
 
-    # Force AI extract if requested — but skip for binary office/PDF URLs,
-    # where get_html would force-decode the body as text and feed garbage to
-    # the LLM. Those fall through to the office route, which downloads via
-    # download_binary and runs markitdown (which itself honors ai_extract).
-    if cfg.ai_extract and not _is_binary_url(target_url) and not _is_edinet_target(target_url):
-        from convmd.core.http import get_html
+    parsed = urlparse(target_url)
+    can_ai_fallback = _allows_ai_fallback(target_url, parsed)
+
+    # Force AI extract if requested — but skip for binary office/PDF URLs, EDINET,
+    # IIIF archives, and multi-file targets where get_html + extract_with_llm is invalid.
+    if cfg.ai_extract and can_ai_fallback:
+        from convmd.core.http import get_html, pop_detected_pdf
         from convmd.core.llm_extractor import extract_with_llm
 
-        html = get_html(target_url)
+        html = get_html(target_url, render_js=getattr(cfg, "render_js", False))
         if html:
             return extract_with_llm(html, output_dir, url=target_url, schema=cfg.schema)
+        pdf_bytes = pop_detected_pdf(target_url)
+        if pdf_bytes is not None:
+            return _convert_detected_pdf_bytes(pdf_bytes, target_url, output_dir, cfg)
         return None
 
-    parsed = urlparse(target_url)
-    is_binary = _is_binary_url(target_url) or _is_edinet_target(target_url)
     for predicate, handler in _routes():
         if predicate(parsed):
             try:
                 res_path = handler(target_url, parsed, output_dir, cfg)
 
-                # Semantic Fallback: if result is missing or too small, try AI.
-                # Skip for binary URLs — get_html would decode bytes as text.
-                if not is_binary and (
+                # Semantic Fallback: if result is missing or too small, try AI
+                # (only on single-article HTML routes).
+                if can_ai_fallback and (
                     not res_path
                     or (res_path.exists() and _is_too_small(res_path))
                 ):
+                    if res_path and res_path.is_file() and res_path.exists():
+                        try:
+                            res_path.unlink()
+                        except OSError:
+                            pass
                     logger.info(f"Extraction result for {target_url} was empty or too small. Trying AI...")
-                    from convmd.core.http import get_html
+                    from convmd.core.http import get_html, pop_detected_pdf
                     from convmd.core.llm_extractor import extract_with_llm
 
                     html = get_html(target_url, render_js=getattr(cfg, "render_js", False))
                     if html:
                         return extract_with_llm(html, output_dir, url=target_url, schema=getattr(cfg, "schema", None))
+                    pdf_bytes = pop_detected_pdf(target_url)
+                    if pdf_bytes is not None:
+                        return _convert_detected_pdf_bytes(pdf_bytes, target_url, output_dir, cfg)
 
                 return res_path
 
             except Exception:
                 logger.exception(f"Handler failed for {target_url}")
-                if is_binary:
-                    # Same reason: don't feed decoded binary to the LLM.
+                if not can_ai_fallback:
                     return None
                 # Fallback to AI extraction on failure
-                from convmd.core.http import get_html
+                from convmd.core.http import get_html, pop_detected_pdf
                 from convmd.core.llm_extractor import extract_with_llm
 
                 html = get_html(target_url, render_js=getattr(cfg, "render_js", False))
                 if html:
                     logger.info(f"Retrying {target_url} with AI autonomous extraction...")
                     return extract_with_llm(html, output_dir, url=target_url, schema=getattr(cfg, "schema", None))
+                pdf_bytes = pop_detected_pdf(target_url)
+                if pdf_bytes is not None:
+                    return _convert_detected_pdf_bytes(pdf_bytes, target_url, output_dir, cfg)
             return None
     logger.error(f"No route matched for {target_url}")
     return None

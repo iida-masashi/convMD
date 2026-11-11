@@ -26,15 +26,24 @@ logger = logging.getLogger(__name__)
 _COERCERS: dict[str, Any] = {
     "output_dir": Path,
     "obsidian_vault": Path,
+    "input_file": Path,
     "depth": int,
     "interval": int,
     "podcast_limit": int,
     "workers": int,
+    "edinet_days": int,
+    "tag_similarity_cutoff": float,
 }
 
 # Allowed keys (argparse dests). Anything else is silently ignored.
 _ALLOWED_KEYS = {
     "target",
+    "input_file",
+    "retry_failed",
+    "dry_run",
+    "source_url",
+    "sec_user_agent",
+    "edinet_days",
     "output_dir",
     "transform",
     "obsidian_vault",

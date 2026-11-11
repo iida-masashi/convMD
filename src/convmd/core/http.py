@@ -12,6 +12,7 @@ import logging
 import os
 import random
 import re
+import threading
 import time
 import urllib.parse
 from pathlib import Path
@@ -186,11 +187,16 @@ def get_html_with_js(url: str, timeout: float = DEFAULT_TIMEOUT) -> str | None:
     try:
         from playwright.sync_api import sync_playwright
 
+        encoded_url = encode_url_path(url)
+        ua_headers = _with_sec_user_agent(encoded_url, None)
+        ua = ua_headers.get("User-Agent", USER_AGENT) if ua_headers else USER_AGENT
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True)
-            context = browser.new_context(user_agent=USER_AGENT)
+            context = browser.new_context(
+                user_agent=ua,
+                ignore_https_errors=not _verify_default(),
+            )
             page = context.new_page()
-            encoded_url = encode_url_path(url)
             page.goto(encoded_url, wait_until="networkidle", timeout=int(timeout * 1000))
             content = page.content()
             browser.close()
@@ -199,7 +205,9 @@ def get_html_with_js(url: str, timeout: float = DEFAULT_TIMEOUT) -> str | None:
         logger.error("Playwright not installed. Falling back to browser4-cli if available.")
         return _get_html_with_browser4_fallback(url, timeout)
     except Exception as e:
-        logger.error(f"Playwright failed for {url}: {e}. Falling back to browser4-cli if available.")
+        logger.error(
+            redact(f"Playwright failed for {url}: {e}. Falling back to browser4-cli if available.")
+        )
         return _get_html_with_browser4_fallback(url, timeout)
 
 
@@ -294,12 +302,24 @@ def _log_ua_hint(url: str, status: int) -> None:
         )
 
 
+_PDF_CACHE_LOCK = threading.Lock()
+_DETECTED_PDF_BYTES: dict[str, bytes] = {}
+
+
+def pop_detected_pdf(url: str) -> bytes | None:
+    """Return and remove binary PDF bytes captured when ``get_html`` hit an ``application/pdf`` URL."""
+    with _PDF_CACHE_LOCK:
+        return _DETECTED_PDF_BYTES.pop(url, None)
+
+
 def get_html(
     url: str,
     *,
     timeout: float = DEFAULT_TIMEOUT,
     headers: Mapping[str, str] | None = None,
     render_js: bool = False,
+    accept_markdown: bool = False,
+    check_spa: bool = True,
     max_retries: int = _DEFAULT_MAX_RETRIES,
     base_delay: float = _DEFAULT_BASE_DELAY,
 ) -> str | None:
@@ -309,12 +329,17 @@ def get_html(
     ``User-Agent`` for sites like Wikipedia that reject the default UA).
     """
     if render_js:
-        logger.info(f"Using Playwright for explicit JS rendering: {url}")
+        logger.info(redact(f"Using Playwright for explicit JS rendering: {url}"))
         return get_html_with_js(url, timeout=timeout)
 
     encoded_url = encode_url_path(url)
     headers = _with_sec_user_agent(encoded_url, headers)
-    req_headers: dict[str, str] = {"Accept": "text/markdown, text/html;q=0.9, */*;q=0.8"}
+    accept_val = (
+        "text/markdown, text/html;q=0.9, */*;q=0.8"
+        if accept_markdown
+        else "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+    )
+    req_headers: dict[str, str] = {"Accept": accept_val}
     if headers:
         req_headers.update(headers)
 
@@ -329,6 +354,14 @@ def get_html(
             _attempt, url=url, max_retries=max_retries, base_delay=base_delay
         )
         content_type = response.headers.get("content-type", "")
+        ct_lower = content_type.lower().lstrip()
+        raw_bytes = response.content if isinstance(response.content, (bytes, bytearray)) else b""
+        if ct_lower.startswith("application/pdf") or raw_bytes.startswith(b"%PDF-"):
+            with _PDF_CACHE_LOCK:
+                _DETECTED_PDF_BYTES[url] = bytes(raw_bytes)
+            logger.info(redact(f"Detected application/pdf response for {url}"))
+            return None
+
         charset = _resolve_charset(content_type, response.content)
         try:
             html = response.content.decode(charset, errors="replace")
@@ -336,21 +369,21 @@ def get_html(
             html = response.content.decode("utf-8", errors="replace")
 
         # Auto-detect SPA (skip when server returns direct Markdown via Content Negotiation)
-        is_markdown = content_type.lower().lstrip().startswith("text/markdown")
-        if not is_markdown and is_spa_empty(html):
+        is_markdown = ct_lower.startswith("text/markdown")
+        if check_spa and not is_markdown and is_spa_empty(html):
             logger.info(
-                f"Auto-detected SPA shell for {url}. Falling back to Playwright rendering..."
+                redact(f"Auto-detected SPA shell for {url}. Falling back to Playwright rendering...")
             )
             js_html = get_html_with_js(url, timeout=timeout)
             return js_html if js_html else html
 
         return html
     except httpx.HTTPStatusError as e:
-        logger.error(f"HTTP error {e.response.status_code} for {url}")
+        logger.error(redact(f"HTTP error {e.response.status_code} for {url}"))
         _log_ua_hint(url, e.response.status_code)
         return None
     except Exception as e:
-        logger.error(f"Failed to request {url}: {e}")
+        logger.error(redact(f"Failed to request {url}: {e}"))
         return None
 
 

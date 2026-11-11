@@ -95,6 +95,18 @@ def test_rg_search_missing_binary_returns_empty(tmp_path):
         assert _rg_search("hello", tmp_path, ignore_case=False, limit=10) == []
 
 
+def test_rg_search_uses_fixed_strings_and_double_dash_for_hyphen_queries(tmp_path):
+    mock_proc = MagicMock(stdout="")
+    with patch("convmd.commands.find_cmd.subprocess.run", return_value=mock_proc) as mock_run:
+        _rg_search("--help", tmp_path, ignore_case=True, limit=10)
+    cmd = mock_run.call_args[0][0]
+    assert "-F" in cmd
+    assert "--" in cmd
+    dd_idx = cmd.index("--")
+    assert cmd[dd_idx + 1] == "--help"
+    assert mock_run.call_args[1].get("encoding") == "utf-8"
+
+
 def test_run_find_semantic_no_results(tmp_path, capsys):
     mock_manager = MagicMock()
     mock_manager.search.return_value = []

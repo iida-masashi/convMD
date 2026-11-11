@@ -30,7 +30,14 @@ class PandocExporter:
         if self.target == "pdf":
             cmd.extend(["--pdf-engine=xelatex"])
         try:
-            subprocess.run(cmd, check=True, capture_output=True, text=True)
+            subprocess.run(
+                cmd,
+                check=True,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
             logger.info(f"Pandoc wrote {self.target} to {out_path}")
             return out_path
         except subprocess.CalledProcessError as e:

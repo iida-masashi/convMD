@@ -32,6 +32,7 @@ def process_target(
             logger.info(f"Processing local file: {target_path}")
 
             if target_path.suffix.lower() == ".md":
+                output_dir.mkdir(parents=True, exist_ok=True)
                 dest_path = output_dir / target_path.name
                 if target_path.resolve() != dest_path.resolve():
                     shutil.copy2(target_path, dest_path)
@@ -41,7 +42,11 @@ def process_target(
             if target_path.suffix.lower() in _AUDIO_EXTENSIONS:
                 from convmd.parsers.media.audio import convert_audio_file
 
-                return convert_audio_file(target_path, output_dir)
+                return convert_audio_file(
+                    target_path,
+                    output_dir,
+                    source_url=cfg.source_url if cfg else None,
+                )
 
             from convmd.parsers.office import convert_office_file
 
@@ -101,7 +106,16 @@ def _process_single_batch_target(
         with snapshot_lock:
             before = _md_snapshot(cfg.output_dir)
             p = process_target(target, target_path, cfg.output_dir, cfg)
-            produced: list[Path] = [p] if isinstance(p, Path) else []
+            produced: list[Path] = []
+            if isinstance(p, Path):
+                if p.is_dir():
+                    produced.extend(
+                        md_file
+                        for md_file in p.rglob("*.md")
+                        if md_file.is_file() and not _is_pipeline_artifact(md_file.name)
+                    )
+                else:
+                    produced.append(p)
             after = _md_snapshot(cfg.output_dir)
             for path, mtime in after.items():
                 if (path not in before or mtime != before[path]) and path not in produced:
@@ -110,8 +124,17 @@ def _process_single_batch_target(
         with snapshot_lock:
             before = _md_snapshot(cfg.output_dir)
         p = process_target(target, target_path, cfg.output_dir, cfg)
-        produced = [p] if isinstance(p, Path) else []
-        if not produced:
+        produced = []
+        if isinstance(p, Path):
+            if p.is_dir():
+                produced.extend(
+                    md_file
+                    for md_file in p.rglob("*.md")
+                    if md_file.is_file() and not _is_pipeline_artifact(md_file.name)
+                )
+            else:
+                produced.append(p)
+        if not produced or (isinstance(p, Path) and p.is_dir()):
             with snapshot_lock:
                 after = _md_snapshot(cfg.output_dir)
                 for path, mtime in after.items():
@@ -281,12 +304,22 @@ def link_phase(files: list[Path], cfg: RunConfig) -> list[Path]:
     from convmd.core.transform import apply_obsidian_links
 
     vault = cfg.obsidian_vault if cfg.normalize_tags else None
+    existing_tags: set[str] | None = None
+    if vault is not None and len(files) > 1:
+        from convmd.integrations.vault_tags import scan_vault_tags
+
+        existing_tags = scan_vault_tags(vault)
     out: list[Path] = []
     for md_file in files:
+        kwargs: dict[str, object] = {
+            "vault_path": vault,
+            "tag_similarity_cutoff": cfg.tag_similarity_cutoff,
+        }
+        if existing_tags is not None:
+            kwargs["existing_vault_tags"] = existing_tags
         linked = apply_obsidian_links(
             md_file,
-            vault_path=vault,
-            tag_similarity_cutoff=cfg.tag_similarity_cutoff,
+            **kwargs,  # type: ignore[arg-type]
         )
         out.append(linked if linked else md_file)
     return out

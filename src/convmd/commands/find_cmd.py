@@ -14,7 +14,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from convmd.config import get_output_dir
+from convmd.config import resolve_default_search_dir
 
 logger = logging.getLogger(__name__)
 
@@ -27,11 +27,19 @@ class Hit:
 
 
 def _rg_search(query: str, root: Path, *, ignore_case: bool, limit: int) -> list[Hit]:
-    cmd = ["rg", "--json", "--type", "md", query, str(root)]
+    cmd = ["rg", "--json", "-F", "--type", "md"]
     if ignore_case:
-        cmd.insert(1, "-i")
+        cmd.append("-i")
+    cmd.extend(["--", query, str(root)])
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
     except FileNotFoundError:
         return []
     hits: list[Hit] = []
@@ -80,7 +88,7 @@ def _python_search(query: str, root: Path, *, ignore_case: bool, limit: int,
 
 
 def run_find(args: argparse.Namespace) -> None:
-    root = args.search_dir.resolve() if args.search_dir else get_output_dir()
+    root = resolve_default_search_dir(args.search_dir, create=False)
 
     if getattr(args, "semantic", False):
         try:

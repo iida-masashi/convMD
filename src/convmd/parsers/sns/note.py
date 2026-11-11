@@ -9,7 +9,7 @@ from pathlib import Path
 from markdownify import markdownify as md
 
 from convmd.core.http import get_json
-from convmd.core.utils import generate_frontmatter, sanitize_filename
+from convmd.core.utils import generate_frontmatter, sanitize_filename, unique_output_path
 
 logger = logging.getLogger(__name__)
 
@@ -64,14 +64,15 @@ def convert_note_com(urlname: str, output_dir: Path) -> Path | None:
                 if match:
                     date_prefix = f"{match.group(1)}-"
 
+            note_url = f"https://note.com/{urlname}/n/{key}"
             frontmatter = generate_frontmatter(
-                title=title, url=f"https://note.com/{urlname}/n/{key}", tags=["sns", "note"]
+                title=title, url=note_url, tags=["sns", "note"]
             )
 
-            filename = f"{date_prefix}{sanitize_filename(title)}.md"
-            file_path = user_dir / filename
+            safe_stem = f"{date_prefix}{sanitize_filename(title)}"
+            file_path = unique_output_path(user_dir, safe_stem, note_url)
             file_path.write_text(frontmatter + md_body, encoding="utf-8")
-            logger.info(f"Converted note: {filename}")
+            logger.info(f"Converted note: {file_path.name}")
 
         except Exception as e:
             logger.error(f"Error converting note {key} ({title}): {e}")
