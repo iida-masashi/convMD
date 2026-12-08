@@ -219,6 +219,13 @@ def convert_office_file(
             # from every available engine, likely a broken embedded-font ToUnicode map).
             return None
 
+        if file_path.suffix.lower() in (".xlsx", ".xlsm"):
+            from convmd.parsers.xlsx_shapes import extract_mermaid_blocks
+
+            shapes_md = extract_mermaid_blocks(file_path)
+            if shapes_md:
+                md_content = f"{md_content.rstrip()}\n\n{shapes_md}\n"
+
         if ai_extract and (not used_pdf_ocr or schema is not None):
             from convmd.core.llm_extractor import extract_with_llm
 
