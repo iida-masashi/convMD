@@ -48,6 +48,14 @@ def process_target(
                     source_url=cfg.source_url if cfg else None,
                 )
 
+            from convmd.parsers.local_formats import NOT_HANDLED, convert_local_file
+
+            local = convert_local_file(
+                target_path, output_dir, source_url=cfg.source_url if cfg else None
+            )
+            if local is not NOT_HANDLED:
+                return local
+
             from convmd.parsers.office import convert_office_file
 
             return convert_office_file(

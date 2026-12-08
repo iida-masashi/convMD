@@ -1,0 +1,180 @@
+"""Local file formats that anydoc / MarkItDown do not handle well.
+
+- ``.drawio`` / ``.vsdx``: diagrams -> Mermaid (``parsers.diagrams``)
+- ``.eml``: headers, body, attachment list (MarkItDown would dump raw headers)
+- ``.ipynb``: markdown + code cells *and text outputs* (MarkItDown drops outputs)
+- images (``.png`` ``.jpg`` ...): Gemini transcription incl. tables and diagrams -> Mermaid
+
+``convert_local_file`` returns ``NOT_HANDLED`` for any other suffix so the caller falls
+through to the Office/PDF route.
+"""
+
+from __future__ import annotations
+
+import email
+import email.policy
+import json
+import logging
+from pathlib import Path
+from typing import Callable
+
+from convmd.core.utils import generate_frontmatter, sanitize_filename, unique_output_path
+
+logger = logging.getLogger(__name__)
+
+NOT_HANDLED = object()
+
+IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tif", ".tiff"}
+_MAX_OUTPUT_CHARS = 2000  # per notebook output; long dumps are truncated
+_IMAGE_PROMPT = (
+    "この画像の内容を Markdown に文字起こししてください。"
+    "文字は見えるとおりに書き、読めない箇所は［判読不能］とします。推測で補いません。"
+    "表は Markdown の表に、フローチャート・構成図・シーケンス図・ER図は Mermaid のコードブロックにします。"
+    "写真やイラストなど文字以外の要素は 1 行で説明します。前置きや感想は書かないでください。"
+)
+
+
+# ---------------------------------------------------------------- eml
+def _decode_part(part: email.message.EmailMessage) -> str:
+    try:
+        return part.get_content()
+    except (LookupError, UnicodeDecodeError):
+        payload = part.get_payload(decode=True) or b""
+        return payload.decode("utf-8", errors="replace")
+
+
+def eml_to_markdown(path: Path) -> str:
+    msg = email.message_from_bytes(path.read_bytes(), policy=email.policy.default)
+    head = []
+    for label, key in (("件名", "Subject"), ("差出人", "From"), ("宛先", "To"), ("Cc", "Cc"), ("日時", "Date")):
+        v = msg.get(key)
+        if v:
+            head.append(f"- **{label}**: {str(v).strip()}")
+    body_part = msg.get_body(preferencelist=("plain", "html"))
+    body = ""
+    if body_part is not None:
+        body = _decode_part(body_part)
+        if body_part.get_content_type() == "text/html":
+            from markdownify import markdownify
+
+            body = markdownify(body)
+    attachments = []
+    for part in msg.iter_attachments():
+        name = part.get_filename() or "(名前なし)"
+        size = len(part.get_payload(decode=True) or b"")
+        attachments.append(f"- {name}（{part.get_content_type()}, {size:,} bytes）")
+    out = ["\n".join(head)] if head else []
+    out.append(body.strip())
+    if attachments:
+        out.append("## 添付ファイル\n\n" + "\n".join(attachments))
+    return "\n\n".join(s for s in out if s).strip() + "\n"
+
+
+# ---------------------------------------------------------------- ipynb
+def _join(src) -> str:
+    return "".join(src) if isinstance(src, list) else str(src or "")
+
+
+def _clip(text: str) -> str:
+    if len(text) > _MAX_OUTPUT_CHARS:
+        return text[:_MAX_OUTPUT_CHARS] + f"\n…（{len(text) - _MAX_OUTPUT_CHARS} 文字省略）"
+    return text
+
+
+def notebook_to_markdown(path: Path) -> str:
+    nb = json.loads(path.read_text(encoding="utf-8"))
+    lang = (nb.get("metadata", {}).get("language_info", {}) or {}).get("name") or "python"
+    parts: list[str] = []
+    for cell in nb.get("cells", []):
+        src = _join(cell.get("source")).rstrip()
+        kind = cell.get("cell_type")
+        if kind == "markdown":
+            if src:
+                parts.append(src)
+        elif kind == "code":
+            if src:
+                parts.append(f"```{lang}\n{src}\n```")
+            for o in cell.get("outputs", []):
+                typ = o.get("output_type")
+                if typ == "stream":
+                    text = _join(o.get("text"))
+                elif typ == "error":
+                    text = f"{o.get('ename', '')}: {o.get('evalue', '')}"
+                else:
+                    data = o.get("data", {})
+                    text = _join(data.get("text/plain")) if "text/plain" in data else ""
+                    if any(k.startswith("image/") for k in data):
+                        text = (text + "\n" if text else "") + "［画像出力は省略］"
+                if text.strip():
+                    parts.append("出力:\n\n```text\n" + _clip(text.rstrip()) + "\n```")
+        elif kind == "raw" and src:
+            parts.append(src)
+    return "\n\n".join(parts).strip() + "\n"
+
+
+# ---------------------------------------------------------------- dispatcher
+def _convert_text(path: Path) -> tuple[str, list[str], dict | None]:
+    suffix = path.suffix.lower()
+    if suffix == ".drawio":
+        from convmd.parsers.diagrams import drawio_to_markdown
+
+        return drawio_to_markdown(path), ["diagram", "drawio"], None
+    if suffix == ".vsdx":
+        from convmd.parsers.diagrams import vsdx_to_markdown
+
+        return vsdx_to_markdown(path), ["diagram", "visio"], None
+    if suffix == ".eml":
+        return eml_to_markdown(path), ["email"], None
+    if suffix == ".ipynb":
+        return notebook_to_markdown(path), ["notebook"], None
+    if suffix in IMAGE_SUFFIXES:
+        from convmd.core import gemini
+        from convmd.core.ocr import transcribe_image_with_gemini
+
+        if not gemini.is_configured():
+            logger.error(f"Gemini API key is not configured; cannot read image {path.name}")
+            return "", [], None
+        text = transcribe_image_with_gemini(path, prompt=_IMAGE_PROMPT)
+        if text.strip():
+            notice = (
+                "> [!warning] 要検証（AI による画像の読み取り）\n"
+                "> Gemini が画像から文字・表・図を起こしています。数値・固有名詞・矢印の向きは原画像と照合してください。\n\n"
+            )
+            return notice + text, ["image", "ocr"], {"evidence_type": "ai_mediated"}
+        return "", [], None
+    raise ValueError(suffix)
+
+
+_HANDLED: dict[str, Callable] = {
+    **{s: _convert_text for s in (".drawio", ".vsdx", ".eml", ".ipynb", *IMAGE_SUFFIXES)},
+}
+
+
+def handles(path: Path) -> bool:
+    return path.suffix.lower() in _HANDLED
+
+
+def convert_local_file(file_path: Path, output_dir: Path, *, source_url: str | None = None):
+    """Convert ``file_path`` and write the Markdown; ``NOT_HANDLED`` if the suffix is not ours."""
+    if not handles(file_path):
+        return NOT_HANDLED
+    try:
+        body, tags, extra = _convert_text(file_path)
+        if not body.strip():
+            logger.error(f"No content could be extracted from {file_path.name}")
+            return None
+        output_dir.mkdir(parents=True, exist_ok=True)
+        effective_source = source_url or str(file_path.resolve())
+        out_path = unique_output_path(output_dir, sanitize_filename(file_path.stem), effective_source)
+        frontmatter = generate_frontmatter(
+            title=file_path.name,
+            url=effective_source,
+            tags=["web_clip" if source_url else "local_file", *tags],
+            extra=extra,
+        )
+        out_path.write_text(frontmatter + body, encoding="utf-8")
+        logger.info(f"Successfully converted {file_path} to {out_path}")
+        return out_path
+    except Exception as e:
+        logger.error(f"Failed to convert {file_path}: {e}")
+        return None
