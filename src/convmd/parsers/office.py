@@ -165,6 +165,33 @@ def _convert_with_engines(file_path: Path) -> str | None:
     return text
 
 
+def _xlsx_extras(path: Path) -> str:
+    from convmd.parsers.xlsx_shapes import extract_mermaid_blocks
+
+    return extract_mermaid_blocks(path)
+
+
+def _pptx_extras(path: Path) -> str:
+    from convmd.parsers.pptx_shapes import extract_pptx_extras
+
+    return extract_pptx_extras(path)
+
+
+def _docx_extras(path: Path) -> str:
+    from convmd.parsers.docx_shapes import extract_docx_extras
+
+    return extract_docx_extras(path)
+
+
+# Shapes / charts / SmartArt / comments that anydoc and MarkItDown drop (appended after the body).
+_EXTRAS_BY_SUFFIX = {
+    ".xlsx": _xlsx_extras,
+    ".xlsm": _xlsx_extras,
+    ".pptx": _pptx_extras,
+    ".docx": _docx_extras,
+}
+
+
 def convert_office_file(
     file_path: Path,
     output_dir: Path,
@@ -219,10 +246,9 @@ def convert_office_file(
             # from every available engine, likely a broken embedded-font ToUnicode map).
             return None
 
-        if file_path.suffix.lower() in (".xlsx", ".xlsm"):
-            from convmd.parsers.xlsx_shapes import extract_mermaid_blocks
-
-            shapes_md = extract_mermaid_blocks(file_path)
+        extras = _EXTRAS_BY_SUFFIX.get(file_path.suffix.lower())
+        if extras is not None:
+            shapes_md = extras(file_path)
             if shapes_md:
                 md_content = f"{md_content.rstrip()}\n\n{shapes_md}\n"
 
