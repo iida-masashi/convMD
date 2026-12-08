@@ -45,6 +45,7 @@ class RunConfig:
     origin_line: bool = False
     dry_run: bool = False
     pdf_engine: str = "auto"
+    pages: str | None = None
     source_url: str | None = None
     extra: dict = field(default_factory=dict)
 
@@ -137,6 +138,13 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=4,
         help="Max concurrent workers for batch processing, image downloads, and IIIF OCR (default: 4).",
+    )
+    parser.add_argument(
+        "--pages",
+        default=None,
+        metavar="SPEC",
+        help="PDF only: convert (and OCR) just these 1-based pages, e.g. 3-8 or 1,3,5-7. "
+        "The output file is named <name>_p<SPEC>.md so a full conversion is never overwritten.",
     )
     parser.add_argument(
         "--dry-run",
@@ -258,5 +266,6 @@ def to_run_config(args: argparse.Namespace, output_dir: Path) -> RunConfig:
         origin_line=_typed(args, "origin_line", False, bool),
         dry_run=_typed(args, "dry_run", False, bool),
         pdf_engine=_typed(args, "pdf_engine", "auto", str),
+        pages=_typed(args, "pages", None, str),
         source_url=_typed(args, "source_url", None, str),
     )

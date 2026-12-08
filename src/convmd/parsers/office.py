@@ -1,5 +1,6 @@
 import logging
 import re
+import tempfile
 from pathlib import Path
 
 import anydoc
@@ -202,6 +203,7 @@ def convert_office_file(
     source_url: str | None = None,
     pdf_engine: str = "auto",
     workers: int = 4,
+    pages: str | None = None,
 ) -> Path | None:
     """
     Converts local Office files (PPTX, XLSX, DOCX, PDF, etc.) to Markdown
@@ -211,6 +213,10 @@ def convert_office_file(
     ``source_url`` is the original URL when the file was downloaded to a temp
     directory (office URLs). It is written to the frontmatter ``source:`` instead
     of the temp path, which would otherwise be unrecoverable once the temp dir is gone.
+
+    ``pages`` (PDF only, e.g. ``"3-8,12"``) converts just those 1-based pages; the output
+    is named ``<stem>_p<pages>`` and its ``source:`` gets ``#pages=<pages>`` so it never
+    overwrites a full conversion of the same file.
     """
     logger.info(f"Attempting to convert {file_path}...")
 
@@ -218,11 +224,28 @@ def convert_office_file(
         logger.error(f"File not found: {file_path}")
         return None
 
+    src_path = file_path
+    pages_dir: tempfile.TemporaryDirectory | None = None
+    if pages:
+        if file_path.suffix.lower() != ".pdf":
+            logger.warning(f"--pages applies to PDF only; ignoring it for {file_path.name}")
+            pages = None
+        else:
+            from convmd.parsers.pdf_pages import write_page_subset
+
+            pages_dir = tempfile.TemporaryDirectory()
+            try:
+                src_path = write_page_subset(file_path, pages, Path(pages_dir.name))
+            except Exception as e:
+                logger.error(f"Cannot select pages {pages!r} from {file_path.name}: {e}")
+                pages_dir.cleanup()
+                return None
+
     try:
         md_content = (
-            _convert_to_markdown_text(file_path, pdf_engine)
+            _convert_to_markdown_text(src_path, pdf_engine)
             if pdf_engine != "auto"
-            else _convert_to_markdown_text(file_path)
+            else _convert_to_markdown_text(src_path)
         )
         used_pdf_ocr = False
         if md_content is None and file_path.suffix.lower() == ".pdf" and (ocr or ai_extract):
@@ -233,9 +256,9 @@ def convert_office_file(
                     f"Falling back to Gemini multimodal PDF transcription for {file_path.name}..."
                 )
                 ocr_text = (
-                    gemini.transcribe_pdf(file_path, max_workers=workers)
+                    gemini.transcribe_pdf(src_path, max_workers=workers)
                     if workers != 4
-                    else gemini.transcribe_pdf(file_path)
+                    else gemini.transcribe_pdf(src_path)
                 )
                 if ocr_text.strip():
                     md_content = ocr_text
@@ -277,8 +300,10 @@ def convert_office_file(
                     extracted_path.write_text(text, encoding="utf-8")
             return extracted_path
 
-        safe_title = sanitize_filename(file_path.stem)
+        safe_title = sanitize_filename(file_path.stem + (f"_p{pages}" if pages else ""))
         effective_source = source_url or str(file_path.resolve())
+        if pages:
+            effective_source = f"{effective_source}#pages={pages}"
         out_path = unique_output_path(output_dir, safe_title, effective_source)
 
         tags = ["web_clip" if source_url else "local_file", "office"]
@@ -290,11 +315,20 @@ def convert_office_file(
                 "数値・固有名詞は原典PDFの紙面と照合してください。\n\n"
             )
             md_content = ocr_notice + md_content
+        from convmd.core.quality import assess_conversion
+
+        score, flags = assess_conversion(md_content, file_path)
+        extra: dict = {"evidence_type": "ai_mediated"} if used_pdf_ocr else {}
+        if pages:
+            extra["pages"] = pages
+        extra["quality_score"] = score
+        if flags:
+            extra["quality_flags"] = flags
         frontmatter = generate_frontmatter(
             title=file_path.name,
             url=effective_source,
             tags=tags,
-            extra={"evidence_type": "ai_mediated"} if used_pdf_ocr else None,
+            extra=extra,
         )
 
         out_path.write_text(frontmatter + md_content, encoding="utf-8")
@@ -304,3 +338,6 @@ def convert_office_file(
     except Exception as e:
         logger.error(f"Failed to convert {file_path}: {e}")
         return None
+    finally:
+        if pages_dir is not None:
+            pages_dir.cleanup()

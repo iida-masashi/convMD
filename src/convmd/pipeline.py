@@ -66,6 +66,7 @@ def process_target(
                 schema=cfg.schema if cfg else None,
                 source_url=cfg.source_url if cfg else None,
                 pdf_engine=cfg.pdf_engine if cfg else "auto",
+                pages=getattr(cfg, "pages", None) if cfg else None,
             )
 
         logger.info(f"Analyzing URL: {target_str}")

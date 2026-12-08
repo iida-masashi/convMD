@@ -64,3 +64,101 @@ def add_origin_line(path: Path) -> bool:
     new_text = f"{front}{nl}{_ORIGIN_PREFIX} {m.group(1)}{nl}{nl}{rest}"
     path.write_bytes(new_text.encode("utf-8"))
     return True
+
+
+# ---------------------------------------------------------------- conversion quality score
+_TABLE_ROW_RE = re.compile(r"^\s*\|.*\|\s*$")
+_SEPARATOR_RE = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$")
+_SHAPE_PATTERNS = {
+    ".xlsx": re.compile(rb"<(?:xdr:)?(?:sp|cxnSp)[ >]"),
+    ".xlsm": re.compile(rb"<(?:xdr:)?(?:sp|cxnSp)[ >]"),
+    ".pptx": re.compile(rb"<p:cxnSp[ >]"),
+    ".docx": re.compile(rb"<wps:wsp[ >]"),
+}
+_MEDIA_DIRS = ("xl/media/", "ppt/media/", "word/media/")
+_MIN_CHARS_PER_PAGE = 80
+
+
+def _cell_count(row: str) -> int:
+    inner = row.strip().strip("|")
+    return len(re.split(r"(?<!\\)\|", inner))
+
+
+def count_broken_tables(md: str) -> int:
+    """Tables whose rows disagree on column count, or that have no header separator row."""
+    broken = 0
+    block: list[str] = []
+
+    def check(rows: list[str]) -> bool:
+        if len(rows) < 2:
+            return False
+        if not any(_SEPARATOR_RE.match(r) for r in rows[:3]):
+            return True
+        return len({_cell_count(r) for r in rows}) > 1
+
+    for line in md.splitlines() + [""]:
+        if _TABLE_ROW_RE.match(line):
+            block.append(line)
+        else:
+            if block and check(block):
+                broken += 1
+            block = []
+    return broken
+
+
+def _source_findings(source: Path, md: str) -> list[str]:
+    import zipfile
+
+    flags: list[str] = []
+    suffix = source.suffix.lower()
+    try:
+        if suffix == ".pdf":
+            from pypdf import PdfReader
+
+            reader = PdfReader(str(source))
+            pages = len(reader.pages)
+            if pages and len(md.strip()) / pages < _MIN_CHARS_PER_PAGE:
+                flags.append(f"テキストが極端に少ない（{pages} ページ。スキャンPDFの疑い。OCR を検討）")
+        elif suffix in _SHAPE_PATTERNS:
+            with zipfile.ZipFile(source) as z:
+                names = z.namelist()
+                media = [n for n in names if n.startswith(_MEDIA_DIRS)]
+                shapes = sum(
+                    len(_SHAPE_PATTERNS[suffix].findall(z.read(n)))
+                    for n in names
+                    if n.endswith(".xml") and any(k in n for k in ("drawings/", "slides/slide", "word/document"))
+                )
+            if shapes and "```mermaid" not in md:
+                flags.append(f"図形・コネクタ {shapes} 個が本文に反映されていません（原本で確認）")
+            if media:
+                flags.append(f"画像 {len(media)} 点は本文に含まれません")
+    except Exception:  # a quality hint must never fail the conversion
+        return flags
+    return flags
+
+
+def assess_conversion(md: str, source: Path | None = None) -> tuple[int, list[str]]:
+    """Heuristic 0-100 score and human-readable flags for reviewing a conversion.
+
+    Not a correctness guarantee: it only points at files worth a manual look
+    (empty body, mojibake, broken tables, shapes/images/scans the text cannot carry).
+    """
+    from convmd.parsers.office import _is_garbled
+
+    flags: list[str] = []
+    score = 100
+    if len(md.strip()) < _MIN_BODY_CHARS:
+        return 0, ["本文がほぼ空"]
+    if "�" in md[:_CJK_PROBE_CHARS] or _is_garbled(md):
+        flags.append("文字化けの疑い")
+        score -= 50
+    broken = count_broken_tables(md)
+    if broken:
+        flags.append(f"表の崩れの疑い（{broken} 箇所）")
+        score -= min(30, 10 * broken)
+    if source is not None:
+        findings = _source_findings(source, md)
+        for f in findings:
+            score -= 20 if ("反映されていません" in f or "極端に少ない" in f) else 5
+        flags += findings
+    return max(0, min(100, score)), flags

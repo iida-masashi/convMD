@@ -396,6 +396,7 @@ def _build_routes() -> list[tuple[Predicate, Handler]]:
                 source_url=url,
                 pdf_engine=cfg.pdf_engine if cfg else "auto",
                 workers=getattr(cfg, "workers", 4) if cfg else 4,
+                pages=getattr(cfg, "pages", None) if cfg else None,
             )
 
     routes.append((is_office_url, office_url_handler))
@@ -449,6 +450,7 @@ def _convert_detected_pdf_bytes(
             source_url=target_url,
             pdf_engine=getattr(cfg, "pdf_engine", "auto"),
             workers=getattr(cfg, "workers", 4),
+            pages=getattr(cfg, "pages", None),
         )
 
 
