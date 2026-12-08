@@ -17,6 +17,13 @@ URLやファイルパスを引数に渡すだけで、システムが自動的�
 - **Wikipedia (`wikipedia.org`)**: ナビゲーション等を除去したクリーンな本文抽出（他言語対応）。
 - **国立公文書館デジタルアーカイブ (`digital.archives.go.jp`)**: ビューワーURLからのIIIFマニフェスト自動解析、高画質画像のダウンロード、およびAI OCRによる翻刻。
 - **GitHub (`github.com`)**: README / Issue / Pull Request 本文＋コメントを取得（`GITHUB_TOKEN` で認証可）。
+- **Bluesky (`bsky.app`)**: 投稿とスレッド（返信ツリー）を公開 AppView 経由で取得。
+- **Mastodon 系 (`/@user/<id>` 形式の status URL)**: 投稿と返信を取得（認証不要）。
+- **arXiv (`arxiv.org/abs|pdf`)**: メタデータ＋本文PDF。参考文献を分離し、図表キャプションを保持。
+- **e-Gov 法令 (`laws.e-gov.go.jp/law/`)**: 条文を階層構造のまま Markdown 化。
+- **国会会議録 (`kokkai.ndl.go.jp`)**: 会議の全発言を発言者つきで取得。
+- GitHub は Issue / Pull Request（レビュー・差分概要）/ Discussion（`GITHUB_TOKEN` 必須）まで対応。
+- 未対応: Threads（ログイン必須）、官報（PDF は通常のPDF経路）、J-PlatPat（公開APIなし）。
 - **Reddit (`reddit.com`)**: スレッド本文＋トップレベルコメント取得。
 - **Hacker News (`news.ycombinator.com`)**: 投稿本文＋上位コメント階層の取得。
 - **はてなブログ (`hatenablog.com` / `hatenablog.jp` / `b.hatena.ne.jp`)**, **Substack (`*.substack.com`)**, **Medium (`medium.com`)**: 本文抽出。
@@ -37,6 +44,9 @@ URLやファイルパスを引数に渡すだけで、システムが自動的�
 
 ### 📄 ローカルファイル・汎用抽出
 - **Office / PDF文書**: `anydoc`（Firecrawl社製、Rust製で高速・高品質）を優先的に利用し、非対応の場合（スキャンPDF等）は Microsoft `markitdown` エンジンにフォールバックして PowerPoint, Excel, Word 等からのテキスト・Markdown抽出を行う。さらに PDF で抽出テキストが空（スキャン画像PDF）または文字化け（フォント埋め込み不備）と判定された場合、`--ocr` または `--ai-extract` 指定時は **Gemini 3 ページ分割並列 OCR**（`pypdf` で1ページ単位に分割して並列送信し、各ページに `<!-- p.N -->` マーカーと AI/OCR 検証用の注意喚起を付与。単一ページで20MB超の場合は Files API 自動アップロード）へ自動フォールバックし、段組・表・図表を含むページ全体を直接 Markdown 化する。なお、後述のWeb抽出フォールバック「Firecrawl」（クロール/スクレイピングAPI）とは別のライブラリ。`anydoc` は 0.1 系に固定している（0.2 系は和暦書式 `[$-411]ge.m.d` の Excel 日付セルをシリアル値（例: `19682`）で出力するため）。`markitdown` も 0.1.5 に固定している（0.1.6 以降は縦書きPDFの読み順が崩れるため）。
+- **Office の図形・図表**: xlsx / pptx / docx 内の図形とコネクタを Mermaid フローチャートに変換（禁止マークは `【×印あり】`）。SmartArt は階層/手順/箇条書き、埋め込みグラフは数値表、Excel のコメント・非表示シート・結合セルは注記として出力します。
+- **追加の入力形式**: 画像（Gemini による OCR・図の読み取り。frontmatter は `evidence_type: ai_mediated`）、`.eml`、Visio `.vsdx`、draw.io `.drawio`（Mermaid化）、Jupyter `.ipynb`（出力セルつき）。EPUB / RTF / ODF も変換できます。
+- **変換品質スコア**: Office / PDF の frontmatter に `quality_score`（0-100）と `quality_flags`（空本文・文字化け・表の崩れ・スキャンPDFの疑い・未反映の図形/画像）を付与します。目安であり正しさの保証ではありません。
 - **一般的なWebサイト**: HTTPリクエスト時に `Accept: text/markdown` Content Negotiation を行い、サーバー（Cloudflare Markdown for Agents 対応サイト等）が直接 Markdown を返す場合は HTML パースを介さずネイティブ取得する。HTML の場合は **[trafilatura](https://trafilatura.readthedocs.io/)** を第1抽出エンジンとして使用し（失敗時は `readability-lxml` + `markdownify` に自動フォールバック）、表・コードブロック・リンク構造を保ったクリーンな本文抽出を行う。
 
 ### ✨ ハイブリッド自律抽出エンジン (Hybrid Extraction)
@@ -325,6 +335,7 @@ uv run python -m convmd.cli https://example.com/news --interval 30   # 30分ご�
 - `--no-cache`: `.convmd.db` によるキャッシュ・差分スキップを無効化し、常に再取得・再処理します。出力先に `.convmd.db` と `.chroma_db`（埋め込み）を作りません。
 - `--origin-line`: 各出力の frontmatter 直後に `> 原典URL: <source>` を挿入します（frontmatter の `source:` を表示しない公開環境向け。`.convmd.yaml` の `origin_line: true` でも指定可）。
 - `--pdf-engine pypdf`: PDF を pypdf の素のページ別テキスト（`<!-- p.N -->` つき）で取り込みます。表が多い有価証券報告書では、既定（anydoc/MarkItDown）より出力が小さく、grep しやすくなります（既定は `auto`）。
+- `--pages <SPEC>`: PDF のみ。指定ページだけを変換・OCR します（例 `3-8`、`1,3,5-7`。1始まり）。出力は `<名前>_p<SPEC>.md` となり、全文変換を上書きしません。
 - `--dry-run`: 出力先の絶対パスと処理対象（URL・ローカル・EDINET の別）を表示して終了します。取得も書き込みもしません。
 - `--source-url <URL>`: ローカルファイル（手元で保存した PDF など）を変換するとき、frontmatter の `source:` に記録する原典 https URL。
 - `--sec-user-agent "氏名 メール"`: sec.gov・fda.gov が要求する、連絡先つきの User-Agent（環境変数 `CONVMD_SEC_USER_AGENT` でも指定可。未指定だと 403 になることがあります）。
