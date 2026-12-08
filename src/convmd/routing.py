@@ -105,6 +105,10 @@ _NO_AI_FALLBACK_DOMAINS = (
     "digital.archives.go.jp",
     "dl.ndl.go.jp",
     "speakerdeck.com",
+    "bsky.app",
+    "arxiv.org",
+    "laws.e-gov.go.jp",
+    "kokkai.ndl.go.jp",
 )
 
 
@@ -265,6 +269,30 @@ def _build_routes() -> list[tuple[Predicate, Handler]]:
             pass_cfg_kwargs=("bilingual", "ocr", "workers"),
         ),
         _route(
+            _has_domain("bsky.app"),
+            "convmd.parsers.sns.bluesky",
+            "convert_bluesky",
+            "Detected Bluesky URL. Fetching thread via the public API...",
+        ),
+        _route(
+            lambda p: _has_domain("arxiv.org")(p) and p.path.startswith(("/abs/", "/pdf/")),
+            "convmd.parsers.media.arxiv",
+            "convert_arxiv",
+            "Detected arXiv paper. Fetching metadata and PDF...",
+        ),
+        _route(
+            lambda p: _has_domain("laws.e-gov.go.jp")(p) and p.path.startswith("/law/"),
+            "convmd.parsers.media.egov",
+            "convert_egov",
+            "Detected e-Gov law URL. Fetching via the 法令API...",
+        ),
+        _route(
+            _has_domain("kokkai.ndl.go.jp"),
+            "convmd.parsers.media.kokkai",
+            "convert_kokkai",
+            "Detected 国会会議録 URL. Fetching via the 会議録API...",
+        ),
+        _route(
             _has_domain("github.com"),
             "convmd.parsers.sns.github",
             "convert_github",
@@ -307,6 +335,20 @@ def _build_routes() -> list[tuple[Predicate, Handler]]:
             "Detected SpeakerDeck URL. Processing...",
         ),
     ]
+
+    def _mastodon(p: ParseResult) -> bool:
+        from convmd.parsers.sns.mastodon import is_mastodon_status_url
+
+        return is_mastodon_status_url(p)
+
+    routes.append(
+        _route(
+            _mastodon,
+            "convmd.parsers.sns.mastodon",
+            "convert_mastodon",
+            "Detected a Mastodon-style status URL. Fetching thread via the public API...",
+        )
+    )
 
     def is_rss(p: ParseResult) -> bool:
         return p.path.endswith((".rss", ".xml", "/feed", "/rss"))

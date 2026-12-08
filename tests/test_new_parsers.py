@@ -21,7 +21,7 @@ def test_github_readme(mock_get_json, tmp_path):
 @patch("convmd.parsers.sns.github.get_json")
 def test_github_issue(mock_get_json, tmp_path):
     def side(endpoint):
-        if endpoint.endswith("/comments"):
+        if "/comments" in endpoint:
             return [{"user": {"login": "alice"}, "created_at": "2026-01-01", "body": "looks good"}]
         return {
             "title": "Bug",
