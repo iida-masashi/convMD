@@ -21,6 +21,7 @@ from typing import Any, Callable, Mapping, TypeVar
 import httpx
 
 from convmd.constants import DEFAULT_TIMEOUT, USER_AGENT
+from convmd.core import failures
 
 logger = logging.getLogger(__name__)
 
@@ -146,9 +147,14 @@ def get_json(
         return response.json()
     except httpx.HTTPStatusError as e:
         logger.error(redact(f"HTTP error {e.response.status_code} for {url}"))
+        failures.record_failure(
+            url, failures.classify_status(e.response.status_code),
+            f"HTTP {e.response.status_code}", status_code=e.response.status_code,
+        )
         return None
     except Exception as e:
         logger.error(redact(f"Failed to fetch JSON from {url}: {e}"))
+        failures.record_failure(url, failures.classify_exception(e), redact(str(e)))
         return None
 
 
@@ -367,6 +373,8 @@ def get_html(
             html = response.content.decode(charset, errors="replace")
         except LookupError:
             html = response.content.decode("utf-8", errors="replace")
+        if failures.is_mojibake(html):
+            failures.record_failure(url, failures.MOJIBAKE, f"charset={charset}")
 
         # Auto-detect SPA (skip when server returns direct Markdown via Content Negotiation)
         is_markdown = ct_lower.startswith("text/markdown")
@@ -380,10 +388,15 @@ def get_html(
         return html
     except httpx.HTTPStatusError as e:
         logger.error(redact(f"HTTP error {e.response.status_code} for {url}"))
+        failures.record_failure(
+            url, failures.classify_status(e.response.status_code),
+            f"HTTP {e.response.status_code}", status_code=e.response.status_code,
+        )
         _log_ua_hint(url, e.response.status_code)
         return None
     except Exception as e:
         logger.error(redact(f"Failed to request {url}: {e}"))
+        failures.record_failure(url, failures.classify_exception(e), redact(str(e)))
         return None
 
 
@@ -414,8 +427,13 @@ def download_binary(
         return True
     except httpx.HTTPStatusError as e:
         logger.error(redact(f"HTTP error {e.response.status_code} downloading {url}"))
+        failures.record_failure(
+            url, failures.classify_status(e.response.status_code),
+            f"HTTP {e.response.status_code}", status_code=e.response.status_code,
+        )
         _log_ua_hint(url, e.response.status_code)
         return False
     except Exception as e:
         logger.error(redact(f"Failed to download {url}: {e}"))
+        failures.record_failure(url, failures.classify_exception(e), redact(str(e)))
         return False

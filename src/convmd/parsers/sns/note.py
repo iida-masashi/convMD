@@ -1,10 +1,19 @@
-"""note.com creator profile fetcher."""
+"""note.com fetcher: creator profile (all notes) and single article.
+
+Single-article URLs (``https://note.com/<urlname>/n/<key>``) are fetched via
+the same ``/api/v3/notes/<key>`` endpoint the creator listing uses, so the
+body is the article HTML itself rather than a generic web extraction.
+Paid/limited notes only expose the free part through this endpoint; that is
+recorded in frontmatter (``note_price`` / ``note_limited``) and a banner line
+so a truncated body is never mistaken for the full text.
+"""
 
 from __future__ import annotations
 
 import logging
 import re
 from pathlib import Path
+from typing import Any
 
 from markdownify import markdownify as md
 
@@ -12,6 +21,113 @@ from convmd.core.http import get_json
 from convmd.core.utils import generate_frontmatter, sanitize_filename, unique_output_path
 
 logger = logging.getLogger(__name__)
+
+_NOTE_KEY_RE = re.compile(r"/n/(n[0-9a-zA-Z]+)")
+
+
+def extract_note_key(url: str) -> str | None:
+    """Return the note key from a single-article URL, or None."""
+    m = _NOTE_KEY_RE.search(url)
+    return m.group(1) if m else None
+
+
+def _clean_body_html(html_body: str) -> str:
+    """Normalize note-specific markup before Markdown conversion.
+
+    - ``<table-of-contents>`` placeholders are dropped (headings remain).
+    - Embedded-content figures (``data-src``) become plain links so the
+      reference survives instead of vanishing.
+    """
+    try:
+        from bs4 import BeautifulSoup
+    except ImportError:
+        return html_body
+    soup = BeautifulSoup(html_body, "html.parser")
+    for toc in soup.find_all("table-of-contents"):
+        toc.decompose()
+    for figure in soup.find_all("figure"):
+        src = figure.get("data-src")
+        if src and not figure.find("img"):
+            link = soup.new_tag("a", href=str(src))
+            link.string = str(src)
+            paragraph = soup.new_tag("p")
+            paragraph.append(link)
+            figure.replace_with(paragraph)
+    return str(soup)
+
+
+def _write_note(data: dict[str, Any], output_dir: Path, urlname: str = "") -> Path | None:
+    """Write one note API payload (``data`` object) as a Markdown file."""
+    key = data.get("key")
+    title = data.get("name") or "Untitled"
+    html_body = data.get("body") or ""
+    if not key or not html_body:
+        return None
+
+    user = data.get("user") or {}
+    author_urlname = urlname or user.get("urlname") or ""
+    author = user.get("nickname") or author_urlname or None
+    note_url = data.get("note_url") or (
+        f"https://note.com/{author_urlname}/n/{key}" if author_urlname else f"https://note.com/n/{key}"
+    )
+    publish_at = data.get("publish_at") or data.get("publishAt") or ""
+
+    hashtags = [
+        str(h.get("hashtag", {}).get("name", "")).lstrip("#")
+        for h in data.get("hashtag_notes") or []
+        if isinstance(h, dict)
+    ]
+    tags = ["sns", "note"] + [t for t in hashtags if t]
+
+    price = data.get("price") or 0
+    limited = bool(data.get("is_limited"))
+    extra: dict[str, Any] = {"note_key": key}
+    if author_urlname:
+        extra["note_urlname"] = author_urlname
+    if price:
+        extra["note_price"] = price
+    if limited:
+        extra["note_limited"] = True
+
+    frontmatter = generate_frontmatter(
+        title=title,
+        url=note_url,
+        tags=tags,
+        author=author,
+        published_at=publish_at or None,
+        cover=data.get("eyecatch") or None,
+        extra=extra,
+    )
+
+    md_body = md(_clean_body_html(html_body), heading_style="ATX")
+    banner = ""
+    if price or limited:
+        banner = (
+            "> 有料・限定公開記事のため、取得できたのは無料公開部分のみの可能性があります。\n\n"
+        )
+
+    date_prefix = ""
+    match = re.match(r"^(\d{4}-\d{2}-\d{2})", str(publish_at))
+    if match:
+        date_prefix = f"{match.group(1)}-"
+    safe_stem = f"{date_prefix}{sanitize_filename(title)}"
+    file_path = unique_output_path(output_dir, safe_stem, note_url)
+    file_path.write_text(frontmatter + banner + md_body, encoding="utf-8")
+    logger.info(f"Converted note: {file_path.name}")
+    return file_path
+
+
+def convert_note_article(url: str, output_dir: Path) -> Path | None:
+    """Fetch a single note.com article URL and write it as Markdown."""
+    key = extract_note_key(url)
+    if not key:
+        logger.warning(f"Not a note.com article URL (no /n/<key>): {url}")
+        return None
+    note_data = get_json(f"https://note.com/api/v3/notes/{key}")
+    if not note_data or "data" not in note_data:
+        logger.error(f"Failed to fetch note article {key} ({url})")
+        return None
+    return _write_note(note_data["data"], output_dir)
 
 
 def convert_note_com(urlname: str, output_dir: Path) -> Path | None:
@@ -46,34 +162,18 @@ def convert_note_com(urlname: str, output_dir: Path) -> Path | None:
     for note in all_notes:
         key = note.get("key")
         title = note.get("name", "Untitled")
-        publish_at = note.get("publishAt", "")
         if not key:
             continue
-
         try:
             note_data = get_json(f"https://note.com/api/v3/notes/{key}")
-            if not note_data:
+            if not note_data or "data" not in note_data:
                 continue
-
-            html_body = note_data["data"]["body"]
-            md_body = md(html_body, heading_style="ATX")
-
-            date_prefix = ""
-            if publish_at:
-                match = re.match(r"^(\d{4}-\d{2}-\d{2})", publish_at)
-                if match:
-                    date_prefix = f"{match.group(1)}-"
-
-            note_url = f"https://note.com/{urlname}/n/{key}"
-            frontmatter = generate_frontmatter(
-                title=title, url=note_url, tags=["sns", "note"]
-            )
-
-            safe_stem = f"{date_prefix}{sanitize_filename(title)}"
-            file_path = unique_output_path(user_dir, safe_stem, note_url)
-            file_path.write_text(frontmatter + md_body, encoding="utf-8")
-            logger.info(f"Converted note: {file_path.name}")
-
+            payload = dict(note_data["data"])
+            # Listing carries publishAt; detail carries publish_at. Keep both.
+            payload.setdefault("publish_at", note.get("publishAt", ""))
+            payload.setdefault("name", title)
+            payload.setdefault("key", key)
+            _write_note(payload, user_dir, urlname=urlname)
         except Exception as e:
             logger.error(f"Error converting note {key} ({title}): {e}")
 

@@ -41,7 +41,10 @@ URLやターゲットを見て以下の表で判断する。convMDはドメイ�
 | JS動的レンダリングが必要な一般サイト | `--render-js`（要 `uv sync --extra render` + playwright install） | 静的抽出が失敗する/空になる場合に検討 |
 | 上記以外で静的抽出が失敗しそうなサイト | `--ai-extract` | Gemini DOM解析にフォールバック（自動でも失敗時/本文100文字未満で発動する） |
 | Office/PDF (`.pptx/.xlsx/.docx/.pdf`) | （なし） | `anydoc`（優先） / `markitdown`（フォールバック）経由 |
+| note記事単体 (`note.com/<urlname>/n/<key>`) | （なし） | note APIで本文取得。クリエイターURLは最新記事一覧の一括取得 |
 | 一般的なニュース/ブログ・SNS（Zenn, Qiita, note, Wikipedia, GitHub, Reddit, HN, はてな, Substack, Medium） | （なし） | 専用パーサーまたはReadability相当で抽出 |
+| 直接取得が403・文字化け・空抽出になるサイト | （なし・自動） | Parallel MCP `web_fetch` フォールバックが自動発動（`extraction: "parallel_web_fetch"` と原典URL明記）。止める場合は `--no-parallel-fallback` |
+| Vaultの `sources/<主題>/` へエビデンス保存 | `--evidence-theme sources/<主題>/<小主題>` または `--evidence-auto` | 日付・バッチ名フォルダを作らず主題フォルダへ振り分け。`.convmd-evidence.yaml` でキーワード→フォルダを上書き可 |
 
 ## よく使う追加フラグ
 
@@ -54,7 +57,9 @@ URLやターゲットを見て以下の表で判断する。convMDはドメイ�
 - `--schema '<JSON>'`: `--ai-extract` 時に構造化データとして抽出したい項目を指定。
 - `--depth N`: 同一ドメインのリンクをBFSで辿って複数ページ取得（既定0=クロールなし）。
 - `--interval N`: N分ごとに繰り返し実行するデーモンモード（既定0=1回のみ）。
-- `--input-file urls.txt` / `--retry-failed`: 複数URL一括処理と失敗分の再試行（`--retry-failed`は同じ`--output-dir`を指定する必要あり）。
+- `--input-file urls.txt` / `--retry-failed`: 複数URL一括処理と失敗分の再試行（`--retry-failed`は同じ`--output-dir`を指定する必要あり）。失敗リスト `.convmd_failed.txt` には失敗分類（`http_403`/`http_404`/`timeout`/`mojibake`/`empty_extraction`等）が付く。
+- `--no-parallel-fallback`: Parallel MCPフォールバックを無効化（既定は有効。Parallelが429を返したらその実行中は自動停止）。
+- `--evidence-theme <subdir>` / `--evidence-auto`: 出力を主題フォルダへ振り分け。
 
 ## 診断・トラブルシュート
 

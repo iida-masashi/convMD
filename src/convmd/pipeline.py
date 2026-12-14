@@ -75,6 +75,18 @@ def process_target(
         # Return Path when a real parser produced one; return None when dispatch_url
         # is a mock (preserving test_process_target_url_routes_to_dispatch) or multi-file.
         res = dispatch_url(target_str, output_dir, cfg)
+        if isinstance(res, Path) and cfg is not None and (
+            getattr(cfg, "evidence_theme", None) or getattr(cfg, "evidence_auto", False)
+        ):
+            from convmd.core.evidence import route_output_to_evidence
+
+            res = route_output_to_evidence(
+                res,
+                output_dir,
+                target_str,
+                theme=getattr(cfg, "evidence_theme", None),
+                auto=getattr(cfg, "evidence_auto", False),
+            )
         return res if isinstance(res, Path) else None
     except Exception:
         logger.exception(f"Failed to process target '{target_str}'")

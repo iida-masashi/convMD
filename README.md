@@ -12,7 +12,7 @@ URLやファイルパスを引数に渡すだけで、システムが自動的�
 ### 📱 SNS・メディア (Web sources)
 - **Zenn (`zenn.dev`)**: 記事のMarkdown抽出。
 - **Qiita (`qiita.com`)**: 記事本文の抽出、およびユーザーごとの最新記事一括取得。
-- **note (`note.com`)**: クリエイターの最新記事一覧の一括取得。
+- **note (`note.com`)**: クリエイターの最新記事一覧の一括取得、および記事URL（`/<urlname>/n/<key>`）の単体取得（note API経由。著者・公開日・ハッシュタグ・アイキャッチをfrontmatterへ。有料・限定公開記事は無料公開部分のみの可能性がある旨を明記）。
 - **X / Twitter (`x.com` / `twitter.com`)**: xAI Grok API (`x_search`) 経由でユーザーの最近の投稿を取得（`XAI_API_KEY` が必要）。投稿本文はAIによって再構成されるため、出力はAI生成コンテンツとして要検証タグが付与されます。
 - **Wikipedia (`wikipedia.org`)**: ナビゲーション等を除去したクリーンな本文抽出（他言語対応）。
 - **国立公文書館デジタルアーカイブ (`digital.archives.go.jp`)**: ビューワーURLからのIIIFマニフェスト自動解析、高画質画像のダウンロード、およびAI OCRによる翻刻。
@@ -68,6 +68,9 @@ URLやファイルパスを引数に渡すだけで、システムが自動的�
 - `convmd mcp` で **Model Context Protocol (MCP) サーバー**を起動し、Claude Desktop・Cursor・Antigravity 等のAIエージェントに `convert_target` / `search_markdown` ツールを公開。
 - `convmd doctor` で環境診断（pandoc/ffmpeg の有無、Gemini APIキー、オプション依存関係、設定ファイルなど）を実行。
 - `--input-file <path>` で複数URL/ファイルパスを一括処理し、失敗したものだけ `--retry-failed` で再試行。
+- **Parallelフォールバック**: 直接取得が失敗（403・5xx・タイムアウト・文字化け・空抽出）した単一ページ/PDFは、キーなしParallel MCP（`web_fetch`、`full_content=true`）で自動再取得します。保存ファイルには `extraction: "parallel_web_fetch"` と「Parallel web_fetch経由（原典ではない）」の明記＋原典URLが付きます。404/410・ログイン必須等は再試行しません。ParallelがHTTP 429を返したらその実行中はフォールバックを停止します。無効化は `--no-parallel-fallback` または `$CONVMD_NO_PARALLEL=1`。
+- **取得失敗の分類**: 失敗理由（`http_403`/`http_404`/`http_429`/`http_5xx`/`timeout`/`dns_error`/`tls_error`/`mojibake`/`empty_extraction`等）を記録し、`.convmd_failed.txt` に `URL<TAB>分類<TAB>詳細` 形式で残します（旧形式のURLのみの行も読み込み可）。
+- **エビデンス主題フォルダ振り分け**: `--evidence-theme sources/it/ai_governance` で出力先配下の主題フォルダへ保存。`--evidence-auto` はURL・タイトルから主題（`sources/edi`・`sources/sap`・`sources/it/ai_governance`等）を推定し、未分類は `sources/misc/` へ。出力先またはカレントの `.convmd-evidence.yaml`（`キーワード: サブフォルダ`）でルールを上書きできます。日付・バッチ名フォルダは作りません。
 
 ### 📤 出力フォーマット (`--format`)
 - `md`（既定）、`json`（フロントマター + 本文を構造化した配列）、`epub` / `pdf` / `docx` / `html`（要 `pandoc`、PDF は xelatex が必要）。
@@ -292,7 +295,7 @@ Claude Desktop 等の `mcpServers` 設定例:
 uv run python -m convmd.cli --input-file urls.txt --output-dir ./output --workers 8
 ```
 
-処理後、何も出力を生成できなかったターゲットは `<output-dir>/.convmd_failed.txt` に記録されます。次回は `--retry-failed` を指定すると、その失敗リストだけを再処理します（**同じ `--output-dir` を指定する必要があります**）。全て成功すればファイルは自動的に削除されます。
+処理後、何も出力を生成できなかったターゲットは `<output-dir>/.convmd_failed.txt` に `URL<TAB>失敗分類<TAB>詳細` 形式で記録されます（分類は `http_403`・`http_404`・`timeout`・`mojibake`・`empty_extraction` 等）。次回は `--retry-failed` を指定すると、その失敗リストだけを再処理します（**同じ `--output-dir` を指定する必要があります**）。全て成功すればファイルは自動的に削除されます。
 
 ```bash
 uv run python -m convmd.cli --retry-failed --output-dir ./output
@@ -419,7 +422,10 @@ src/convmd/
 │   ├── http.py         # 集中化された httpx ヘルパー（TLS設定・リトライ・Accept: text/markdown 対応）
 │   ├── gemini.py        # Gemini API 集中化（ThinkingConfig・Native PDF対応）+ UsageTracker
 │   ├── cache.py         # SQLite ベースのキャッシュ & unified diff
-│   ├── batch.py         # --input-file / --retry-failed の失敗リスト管理
+│   ├── batch.py         # --input-file / --retry-failed の失敗リスト管理（失敗分類付き）
+│   ├── failures.py      # 取得失敗の分類（403/404/429/5xx/timeout/DNS/TLS/文字化け/空抽出）と記録
+│   ├── parallel_fallback.py # Parallel MCP web_fetch フォールバック（429で停止、原典明記）
+│   ├── evidence.py      # エビデンス主題フォルダ振り分け（--evidence-theme / --evidence-auto）
 │   ├── crawler.py       # 同一ドメインBFSクローラ
 │   ├── iiif.py          # IIIF マニフェスト並列ダウンロード + 任意の bilingual OCR
 │   ├── ocr.py           # OCR の薄いラッパ
