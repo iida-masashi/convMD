@@ -69,6 +69,9 @@ _ALLOWED_KEYS = {
     "workers",
     "origin_line",
     "pdf_engine",
+    "parallel_fallback",
+    "evidence_theme",
+    "evidence_auto",
 }
 
 

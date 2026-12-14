@@ -47,6 +47,9 @@ class RunConfig:
     pdf_engine: str = "auto"
     pages: str | None = None
     source_url: str | None = None
+    parallel_fallback: bool = True
+    evidence_theme: str | None = None
+    evidence_auto: bool = False
     extra: dict = field(default_factory=dict)
 
 
@@ -173,6 +176,27 @@ def build_parser() -> argparse.ArgumentParser:
         "(e.g. a PDF you saved by hand). Ignored for URL targets.",
     )
     parser.add_argument(
+        "--no-parallel-fallback",
+        dest="parallel_fallback",
+        action="store_false",
+        help="Disable the Parallel MCP (web_fetch) fallback for URLs that fail "
+        "direct fetching (403/5xx/timeout/mojibake/empty). Same as $CONVMD_NO_PARALLEL=1.",
+    )
+    parser.add_argument(
+        "--evidence-theme",
+        type=str,
+        default=None,
+        metavar="SUBDIR",
+        help="Save output under <output-dir>/<SUBDIR>/ (e.g. sources/it/ai_governance) "
+        "instead of the output root. Relative path only.",
+    )
+    parser.add_argument(
+        "--evidence-auto",
+        action="store_true",
+        help="Infer the evidence theme folder (sources/<主題>/...) from the URL/title "
+        "using built-in rules plus .convmd-evidence.yaml overrides.",
+    )
+    parser.add_argument(
         "--sec-user-agent",
         type=str,
         default=None,
@@ -268,4 +292,7 @@ def to_run_config(args: argparse.Namespace, output_dir: Path) -> RunConfig:
         pdf_engine=_typed(args, "pdf_engine", "auto", str),
         pages=_typed(args, "pages", None, str),
         source_url=_typed(args, "source_url", None, str),
+        parallel_fallback=_typed(args, "parallel_fallback", True, bool),
+        evidence_theme=_typed(args, "evidence_theme", None, str),
+        evidence_auto=_typed(args, "evidence_auto", False, bool),
     )

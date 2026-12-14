@@ -167,6 +167,16 @@ def _route_note(predicate: Predicate) -> tuple[Predicate, Handler]:
                 "Path | None",
                 _dynamic_call("convmd.parsers.sns.note", "convert_note_com", parts[0], out),
             )
+        if (
+            len(parts) == 3
+            and parts[1] == "n"
+            and parts[0].lower() not in _NOTE_RESERVED_PATHS
+        ):
+            logger.info("Detected note.com article. Fetching via note API...")
+            return cast(
+                "Path | None",
+                _dynamic_call("convmd.parsers.sns.note", "convert_note_article", url, out),
+            )
         else:
             kwargs: dict[str, Any] = {}
             if getattr(cfg, "render_js", False):
@@ -454,6 +464,69 @@ def _convert_detected_pdf_bytes(
         )
 
 
+def _allows_parallel_fallback(target_url: str, parsed: ParseResult) -> bool:
+    """Parallel web_fetch retry scope: single pages/documents, not listings/APIs.
+
+    Unlike the AI fallback this includes binary PDF/office URLs (Parallel
+    recovers broken-font PDFs) but excludes multi-file and API targets.
+    """
+    if _is_edinet_target(target_url):
+        return False
+    if parsed.path.endswith((".rss", ".xml", "/feed", "/rss")):
+        return False
+    if _has_domain(*_NO_AI_FALLBACK_DOMAINS)(parsed):
+        return False
+    parts = [seg for seg in parsed.path.strip("/").split("/") if seg]
+    if _has_domain("note.com")(parsed):
+        if len(parts) == 1 and parts[0].lower() not in _NOTE_RESERVED_PATHS:
+            return False  # multi-file creator profile
+    if _has_domain("qiita.com")(parsed):
+        if "items" not in parts:
+            return False
+    return True
+
+
+def _try_parallel_fallback(
+    target_url: str, output_dir: Path, cfg: RunConfig, parsed: ParseResult
+) -> Path | None:
+    if not getattr(cfg, "parallel_fallback", True):
+        return None
+    if not _allows_parallel_fallback(target_url, parsed):
+        return None
+    from convmd.core import failures
+
+    record = failures.get_failure(target_url)
+    if record is not None and not record.parallel_retryable:
+        logger.info(
+            f"Failure category {record.category} for {target_url} is not "
+            "Parallel-retryable; skipping fallback."
+        )
+        return None
+    logger.info(f"Trying Parallel web_fetch fallback for {target_url}...")
+    try:
+        return cast(
+            "Path | None",
+            _dynamic_call(
+                "convmd.core.parallel_fallback", "convert_via_parallel", target_url, output_dir
+            ),
+        )
+    except Exception:
+        logger.exception(f"Parallel fallback failed for {target_url}")
+        return None
+
+
+def _result_is_mojibake(path: Path) -> bool:
+    from convmd.core import failures
+    from convmd.core.utils import body_text
+
+    if not path.is_file():
+        return False
+    try:
+        return failures.is_mojibake(body_text(path.read_text(encoding="utf-8", errors="ignore")))
+    except Exception:
+        return False
+
+
 def dispatch_url(target_url: str, output_dir: Path, cfg: RunConfig | None = None) -> Path | None:
     """Dispatch a URL to the first matching parser."""
     if cfg is None:
@@ -481,32 +554,62 @@ def dispatch_url(target_url: str, output_dir: Path, cfg: RunConfig | None = None
             try:
                 res_path = handler(target_url, parsed, output_dir, cfg)
 
-                # Semantic Fallback: if result is missing or too small, try AI
-                # (only on single-article HTML routes).
-                if can_ai_fallback and (
-                    not res_path
-                    or (res_path.exists() and _is_too_small(res_path))
-                ):
-                    if res_path and res_path.is_file() and res_path.exists():
-                        try:
-                            res_path.unlink()
-                        except OSError:
-                            pass
-                    logger.info(f"Extraction result for {target_url} was empty or too small. Trying AI...")
-                    from convmd.core.http import get_html, pop_detected_pdf
-                    from convmd.core.llm_extractor import extract_with_llm
+                # Fallback chain when the primary route produced nothing usable:
+                # Parallel web_fetch first (no API key, recovers 403/mojibake),
+                # then AI extraction on single-article HTML routes.
+                too_small = bool(
+                    res_path and res_path.exists() and _is_too_small(res_path)
+                )
+                mojibake = bool(res_path and res_path.exists() and _result_is_mojibake(res_path))
+                if not res_path or too_small or mojibake:
+                    from convmd.core import failures
 
-                    html = get_html(target_url, render_js=getattr(cfg, "render_js", False))
-                    if html:
-                        return extract_with_llm(html, output_dir, url=target_url, schema=getattr(cfg, "schema", None))
-                    pdf_bytes = pop_detected_pdf(target_url)
-                    if pdf_bytes is not None:
-                        return _convert_detected_pdf_bytes(pdf_bytes, target_url, output_dir, cfg)
+                    if mojibake:
+                        failures.record_failure(target_url, failures.MOJIBAKE, "extracted body")
+                    elif too_small or not res_path:
+                        if failures.get_failure(target_url) is None:
+                            failures.record_failure(
+                                target_url, failures.EMPTY_EXTRACTION, "empty or too small"
+                            )
+                    parallel_path = _try_parallel_fallback(target_url, output_dir, cfg, parsed)
+                    if parallel_path is not None:
+                        if (
+                            res_path
+                            and res_path.is_file()
+                            and res_path.exists()
+                            and res_path != parallel_path
+                        ):
+                            try:
+                                res_path.unlink()
+                            except OSError:
+                                pass
+                        return parallel_path
+                    if can_ai_fallback and (not res_path or too_small):
+                        if res_path and res_path.is_file() and res_path.exists():
+                            try:
+                                res_path.unlink()
+                            except OSError:
+                                pass
+                        logger.info(
+                            f"Extraction result for {target_url} was empty or too small. Trying AI..."
+                        )
+                        from convmd.core.http import get_html, pop_detected_pdf
+                        from convmd.core.llm_extractor import extract_with_llm
+
+                        html = get_html(target_url, render_js=getattr(cfg, "render_js", False))
+                        if html:
+                            return extract_with_llm(html, output_dir, url=target_url, schema=getattr(cfg, "schema", None))
+                        pdf_bytes = pop_detected_pdf(target_url)
+                        if pdf_bytes is not None:
+                            return _convert_detected_pdf_bytes(pdf_bytes, target_url, output_dir, cfg)
 
                 return res_path
 
             except Exception:
                 logger.exception(f"Handler failed for {target_url}")
+                parallel_path = _try_parallel_fallback(target_url, output_dir, cfg, parsed)
+                if parallel_path is not None:
+                    return parallel_path
                 if not can_ai_fallback:
                     return None
                 # Fallback to AI extraction on failure
