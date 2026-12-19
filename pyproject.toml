@@ -76,3 +76,7 @@ disallow_untyped_defs = true
 exclude = ["tests/"]
 
 [tool.python_safe_coding]
+
+[tool.pytest.ini_options]
+markers = ["live: hits real external services (run with `pytest -m live`; needs network, some need API keys)"]
+addopts = "-m 'not live'"
