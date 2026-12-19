@@ -28,7 +28,7 @@ def get_html_with_firecrawl(url: str, timeout: float) -> str | None:
 
     try:
         client = Firecrawl()
-        doc = client.scrape(url, formats=["rawHtml"], timeout=int(timeout))
+        doc = client.scrape(url, formats=["rawHtml"], timeout=int(timeout * 1000))
         if doc.raw_html:
             return str(doc.raw_html)
         logger.error(f"Firecrawl returned no HTML for {url}")

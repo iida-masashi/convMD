@@ -85,7 +85,8 @@ def test_firecrawl_returns_raw_html(monkeypatch):
     client.scrape.return_value = MagicMock(raw_html="<html>ok</html>")
     _fake_firecrawl(monkeypatch, client)
     assert firecrawl_fallback.get_html_with_firecrawl("https://e.com", 12.7) == "<html>ok</html>"
-    assert client.scrape.call_args.kwargs == {"formats": ["rawHtml"], "timeout": 12}
+    # Firecrawl v2 takes the timeout in milliseconds (minimum 1000); convMD works in seconds.
+    assert client.scrape.call_args.kwargs == {"formats": ["rawHtml"], "timeout": 12700}
 
 
 def test_firecrawl_empty_html_returns_none(monkeypatch):
