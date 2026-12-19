@@ -9,7 +9,7 @@ from typing import Any
 
 from convmd.core.download import process_images
 from convmd.core.http import get_json
-from convmd.core.utils import generate_frontmatter, sanitize_filename, unique_output_path
+from convmd.parsers.common import save_markdown
 
 logger = logging.getLogger(__name__)
 
@@ -46,12 +46,7 @@ def convert_zenn_article(username: str, slug: str, output_dir: Path) -> Path | N
     logger.info("Processing images in Zenn article...")
     body = process_images(body, url, output_dir)
 
-    frontmatter = generate_frontmatter(title, url, tags=[t for t in tags if t])
-
-    file_path = unique_output_path(output_dir, sanitize_filename(title), url)
-    file_path.write_text(frontmatter + body, encoding="utf-8")
-    logger.info(f"Saved Zenn article to {file_path}")
-    return file_path
+    return save_markdown(title, url, [t for t in tags if t], body, output_dir)
 
 
 def convert_zenn(url: str, output_dir: Path) -> Path | None:

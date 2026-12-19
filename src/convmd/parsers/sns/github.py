@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from convmd.core.http import get_json
-from convmd.core.utils import generate_frontmatter, sanitize_filename, unique_output_path
+from convmd.parsers.common import save_markdown
 
 logger = logging.getLogger(__name__)
 
@@ -30,12 +30,7 @@ def _api(endpoint: str) -> Any | None:
 
 
 def _save_md(title: str, url: str, tags: list[str], body: str, output_dir: Path) -> Path:
-    fm = generate_frontmatter(title, url, tags=tags)
-    safe = sanitize_filename(title)
-    path = unique_output_path(output_dir, safe, url)
-    path.write_text(fm + body, encoding="utf-8")
-    logger.info(f"Saved GitHub content to {path}")
-    return path
+    return save_markdown(title, url, tags, body, output_dir)
 
 
 def convert_github_readme(owner: str, repo: str, output_dir: Path) -> Path | None:
