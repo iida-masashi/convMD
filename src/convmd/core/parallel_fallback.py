@@ -182,15 +182,36 @@ class _McpClient:
             return result
 
 
+def _first_text_item(content: Any) -> str:
+    """Return the text of the first ``text`` item in an MCP ``content`` list ('' if none)."""
+    if not isinstance(content, list):
+        return ""
+    for item in content:
+        if isinstance(item, dict) and item.get("type") == "text":
+            return str(item.get("text") or "")
+    return ""
+
+
+def _log_fetch_errors(url: str, errors: list[Any]) -> None:
+    detail = "; ".join(str(e)[:200] for e in errors[:3])
+    failures.record_failure(url, failures.UNKNOWN, f"Parallel web_fetch error: {detail}")
+    logger.warning(f"Parallel web_fetch failed for {url}: {detail}")
+
+
+def _result_markdown(first: dict[str, Any]) -> str:
+    """Prefer ``full_content``; fall back to joined ``excerpts``."""
+    markdown = first.get("full_content") or ""
+    if not markdown:
+        excerpts = first.get("excerpts") or []
+        markdown = "\n\n".join(str(e) for e in excerpts if e)
+    return str(markdown)
+
+
 def _parse_web_fetch_result(url: str, result: dict[str, Any]) -> ParallelResult | None:
     content = result.get("content")
     if not isinstance(content, list) or not content:
         return None
-    text = ""
-    for item in content:
-        if isinstance(item, dict) and item.get("type") == "text":
-            text = str(item.get("text") or "")
-            break
+    text = _first_text_item(content)
     if not text:
         return None
     try:
@@ -204,21 +225,16 @@ def _parse_web_fetch_result(url: str, result: dict[str, Any]) -> ParallelResult 
     results = payload.get("results") or []
     if not results:
         if errors:
-            detail = "; ".join(str(e)[:200] for e in errors[:3])
-            failures.record_failure(url, failures.UNKNOWN, f"Parallel web_fetch error: {detail}")
-            logger.warning(f"Parallel web_fetch failed for {url}: {detail}")
+            _log_fetch_errors(url, errors)
         return None
     first = results[0] if isinstance(results[0], dict) else {}
-    markdown = first.get("full_content") or ""
-    if not markdown:
-        excerpts = first.get("excerpts") or []
-        markdown = "\n\n".join(str(e) for e in excerpts if e)
-    if not str(markdown).strip():
+    markdown = _result_markdown(first)
+    if not markdown.strip():
         return None
     return ParallelResult(
         url=str(first.get("url") or url),
         title=str(first.get("title") or ""),
-        markdown=str(markdown),
+        markdown=markdown,
         publish_date=first.get("publish_date"),
     )
 
