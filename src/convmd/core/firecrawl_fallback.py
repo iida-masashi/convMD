@@ -18,6 +18,20 @@ def is_available() -> bool:
     return bool(os.environ.get("FIRECRAWL_API_KEY"))
 
 
+def _use_os_trust_store() -> None:
+    """Make TLS verification use the OS certificate store.
+
+    The Firecrawl SDK verifies against certifi only, which can lack the API host's
+    issuer (``CERTIFICATE_VERIFY_FAILED``) on some machines. Process-wide, but only
+    reached when this last-resort fallback actually runs. No-op without ``truststore``.
+    """
+    try:
+        import truststore
+    except ImportError:
+        return
+    truststore.inject_into_ssl()
+
+
 def get_html_with_firecrawl(url: str, timeout: float) -> str | None:
     """Render ``url`` via the Firecrawl API and return the raw HTML, or None on failure."""
     try:
@@ -27,6 +41,7 @@ def get_html_with_firecrawl(url: str, timeout: float) -> str | None:
         return None
 
     try:
+        _use_os_trust_store()
         client = Firecrawl()
         doc = client.scrape(url, formats=["rawHtml"], timeout=int(timeout * 1000))
         if doc.raw_html:
