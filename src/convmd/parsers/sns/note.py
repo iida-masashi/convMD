@@ -56,6 +56,50 @@ def _clean_body_html(html_body: str) -> str:
     return str(soup)
 
 
+def _note_author(data: dict[str, Any], urlname: str) -> tuple[str, str | None]:
+    user = data.get("user") or {}
+    author_urlname = urlname or user.get("urlname") or ""
+    return author_urlname, user.get("nickname") or author_urlname or None
+
+
+def _note_url(data: dict[str, Any], author_urlname: str, key: str) -> str:
+    url = data.get("note_url")
+    if url:
+        return str(url)
+    return f"https://note.com/{author_urlname}/n/{key}" if author_urlname else f"https://note.com/n/{key}"
+
+
+def _note_tags(data: dict[str, Any]) -> list[str]:
+    hashtags = [
+        str(h.get("hashtag", {}).get("name", "")).lstrip("#")
+        for h in data.get("hashtag_notes") or []
+        if isinstance(h, dict)
+    ]
+    return ["sns", "note"] + [t for t in hashtags if t]
+
+
+def _note_extra(key: str, author_urlname: str, price: Any, limited: bool) -> dict[str, Any]:
+    extra: dict[str, Any] = {"note_key": key}
+    if author_urlname:
+        extra["note_urlname"] = author_urlname
+    if price:
+        extra["note_price"] = price
+    if limited:
+        extra["note_limited"] = True
+    return extra
+
+
+def _note_stem(title: str, publish_at: Any) -> str:
+    date_prefix = ""
+    match = re.match(r"^(\d{4}-\d{2}-\d{2})", str(publish_at))
+    if match:
+        date_prefix = f"{match.group(1)}-"
+    return f"{date_prefix}{sanitize_filename(title)}"
+
+
+_PAID_BANNER = "> 有料・限定公開記事のため、取得できたのは無料公開部分のみの可能性があります。\n\n"
+
+
 def _write_note(data: dict[str, Any], output_dir: Path, urlname: str = "") -> Path | None:
     """Write one note API payload (``data`` object) as a Markdown file."""
     key = data.get("key")
@@ -64,54 +108,26 @@ def _write_note(data: dict[str, Any], output_dir: Path, urlname: str = "") -> Pa
     if not key or not html_body:
         return None
 
-    user = data.get("user") or {}
-    author_urlname = urlname or user.get("urlname") or ""
-    author = user.get("nickname") or author_urlname or None
-    note_url = data.get("note_url") or (
-        f"https://note.com/{author_urlname}/n/{key}" if author_urlname else f"https://note.com/n/{key}"
-    )
+    author_urlname, author = _note_author(data, urlname)
+    note_url = _note_url(data, author_urlname, key)
     publish_at = data.get("publish_at") or data.get("publishAt") or ""
-
-    hashtags = [
-        str(h.get("hashtag", {}).get("name", "")).lstrip("#")
-        for h in data.get("hashtag_notes") or []
-        if isinstance(h, dict)
-    ]
-    tags = ["sns", "note"] + [t for t in hashtags if t]
-
     price = data.get("price") or 0
     limited = bool(data.get("is_limited"))
-    extra: dict[str, Any] = {"note_key": key}
-    if author_urlname:
-        extra["note_urlname"] = author_urlname
-    if price:
-        extra["note_price"] = price
-    if limited:
-        extra["note_limited"] = True
 
     frontmatter = generate_frontmatter(
         title=title,
         url=note_url,
-        tags=tags,
+        tags=_note_tags(data),
         author=author,
         published_at=publish_at or None,
         cover=data.get("eyecatch") or None,
-        extra=extra,
+        extra=_note_extra(key, author_urlname, price, limited),
     )
 
     md_body = md(_clean_body_html(html_body), heading_style="ATX")
-    banner = ""
-    if price or limited:
-        banner = (
-            "> 有料・限定公開記事のため、取得できたのは無料公開部分のみの可能性があります。\n\n"
-        )
+    banner = _PAID_BANNER if price or limited else ""
 
-    date_prefix = ""
-    match = re.match(r"^(\d{4}-\d{2}-\d{2})", str(publish_at))
-    if match:
-        date_prefix = f"{match.group(1)}-"
-    safe_stem = f"{date_prefix}{sanitize_filename(title)}"
-    file_path = unique_output_path(output_dir, safe_stem, note_url)
+    file_path = unique_output_path(output_dir, _note_stem(title, publish_at), note_url)
     file_path.write_text(frontmatter + banner + md_body, encoding="utf-8")
     logger.info(f"Converted note: {file_path.name}")
     return file_path
