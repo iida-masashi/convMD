@@ -47,10 +47,10 @@ URLやファイルパスを引数に渡すだけで、システムが自動的�
 - **Office の図形・図表**: xlsx / pptx / docx 内の図形とコネクタを Mermaid フローチャートに変換（禁止マークは `【×印あり】`）。SmartArt は階層/手順/箇条書き、埋め込みグラフは数値表、Excel のコメント・非表示シート・結合セルは注記として出力します。
 - **追加の入力形式**: 画像（Gemini による OCR・図の読み取り。frontmatter は `evidence_type: ai_mediated`）、`.eml`、Visio `.vsdx`、draw.io `.drawio`（Mermaid化）、Jupyter `.ipynb`（出力セルつき）。EPUB / RTF / ODF も変換できます。
 - **変換品質スコア**: Office / PDF の frontmatter に `quality_score`（0-100）と `quality_flags`（空本文・文字化け・表の崩れ・スキャンPDFの疑い・未反映の図形/画像）を付与します。目安であり正しさの保証ではありません。
-- **一般的なWebサイト**: HTTPリクエスト時に `Accept: text/markdown` Content Negotiation を行い、サーバー（Cloudflare Markdown for Agents 対応サイト等）が直接 Markdown を返す場合は HTML パースを介さずネイティブ取得する。HTML の場合は **[trafilatura](https://trafilatura.readthedocs.io/)** を第1抽出エンジンとして使用し（失敗時は `readability-lxml` + `markdownify` に自動フォールバック）、表・コードブロック・リンク構造を保ったクリーンな本文抽出を行う。
+- **一般的なWebサイト**: HTTPリクエスト時に `Accept: text/markdown` Content Negotiation を行い、サーバー（Cloudflare Markdown for Agents 対応サイト等）が直接 Markdown を返す場合は HTML パースを介さずネイティブ取得する。HTML の場合は **[trafilatura](https://trafilatura.readthedocs.io/)** を第1抽出エンジンとして使用し（失敗時は `beautifulsoup4` + `markdownify` に自動フォールバック）、表・コードブロック・リンク構造を保ったクリーンな本文抽出を行う。
 
 ### ✨ ハイブリッド自律抽出エンジン (Hybrid Extraction)
-- **Tier 1 (Static)**: `Accept: text/markdown` ネゴシエーション、`trafilatura`、`Readability`、および専用パーサーによる高速・低コストな抽出。
+- **Tier 1 (Static)**: `Accept: text/markdown` ネゴシエーション、`trafilatura`、`beautifulsoup4`、および専用パーサーによる高速・低コストな抽出。
 - **Tier 2 (AI-Driven)**: 既存の解析が失敗した場合や、`--ai-extract` 指定時に、Gemini 3 がDOM構造を自律的に解析して Markdown 化します（本質的なコンテンツの抽出、メタデータの自動付与）。OCR・タグ抽出・DOM抽出などの定型Flashタスクには `ThinkingConfig(thinking_level="LOW")` を適用し、推論トークンコストと応答レイテンシを最小化しています。
 - **AI抽出の数値照合**: AI抽出したファイルには frontmatter に `extraction: "ai"` が付きます。本文中の3桁以上の数値が元ページに見つからない場合（AIの計算・単位換算・誤り）は `unverified_numbers` に列挙し、本文冒頭に CAUTION を表示します。桁区切りカンマと全角数字の違いは同一視します。
 - **空抽出の検知**: 単一記事のHTML対象において、frontmatter を除いた本文が100文字未満の結果は失敗とみなし、AI抽出へ自動で切り替えます（EDINET・IIIFアーカイブ・X/YouTube/SpeakerDeck・ユーザー記事一覧・RSS等の非HTML/複数ファイル対象では、意図しないAI要約への置き換えを防ぐため自動AIフォールバックを行いません）。
@@ -435,7 +435,7 @@ src/convmd/
 │   ├── download.py      # インライン画像並列取得 / HTML 取得シム
 │   └── utils.py         # フロントマター / ファイル名サニタイズ / 同名回避（unique_output_path）
 ├── parsers/          # 各プラットフォーム別のパーサ群
-│   ├── general.py      # trafilatura (Tier 1) + Readability フォールバック + Content Negotiation
+│   ├── general.py      # trafilatura (Tier 1) + bs4 フォールバック + Content Negotiation
 │   ├── office.py       # anydoc → markitdown → Gemini Native PDF 自動フォールバック
 │   ├── media/        # zenn, qiita, wikipedia, kokusho, naj, ndl, audio, hatena, substack, medium, speakerdeck, podcast, edinet
 │   └── sns/          # note, grok(X/Twitter), youtube, github, reddit, hackernews

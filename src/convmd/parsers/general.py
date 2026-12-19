@@ -6,8 +6,8 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 import trafilatura  # type: ignore[import-untyped]
+from bs4 import BeautifulSoup
 from markdownify import markdownify as md
-from readability import Document  # type: ignore[import-untyped]
 
 from convmd.core.download import fetch_html, process_images
 from convmd.core.utils import (
@@ -72,13 +72,35 @@ def _extract_with_trafilatura(
         return None, None, None, None
 
 
-def _extract_with_readability(html: str) -> tuple[str, str]:
-    """Tier 2 fallback extraction using Readability + markdownify."""
-    doc = Document(html)
-    title = str(doc.title() or "")
-    summary_html = doc.summary()
-    md_body = str(md(summary_html, heading_style="ATX"))
-    return md_body, title
+_NOISE_TAGS = ("script", "style", "noscript", "nav", "aside", "footer", "header", "form", "iframe")
+
+
+def _html_title(soup: BeautifulSoup) -> str:
+    og = soup.find("meta", attrs={"property": "og:title"})
+    if og is not None and str(og.get("content") or "").strip():
+        return str(og["content"]).strip()
+    if soup.title is not None and soup.title.get_text(strip=True):
+        return soup.title.get_text(strip=True)
+    h1 = soup.find("h1")
+    return h1.get_text(strip=True) if h1 is not None else ""
+
+
+def _extract_with_bs4(html: str) -> tuple[str, str]:
+    """Tier 2 fallback: take <article>/<main>/<body> minus boilerplate, then markdownify."""
+    soup = BeautifulSoup(html, "lxml")
+    title = _html_title(soup)
+    root = soup.find("article") or soup.find("main") or soup.body or soup
+    for tag in root.find_all(_NOISE_TAGS):
+        tag.decompose()
+    return str(md(str(root), heading_style="ATX")), title
+
+
+def extract_article(html: str, url: str) -> tuple[str, str]:
+    """Extract (markdown body, title) from HTML: Trafilatura first, bs4 fallback."""
+    extracted, title, _author, _date = _extract_with_trafilatura(html, url)
+    if extracted and len(extracted.strip()) >= 100:
+        return extracted, title or _html_title(BeautifulSoup(html, "lxml"))
+    return _extract_with_bs4(html)
 
 
 def convert_general_website(
@@ -88,7 +110,7 @@ def convert_general_website(
     *,
     workers: int = 4,
 ) -> Path | None:
-    """Fetch a general URL, extract main content via Trafilatura (with Readability
+    """Fetch a general URL, extract main content via Trafilatura (with bs4
     fallback), and save it as a Markdown file with local images.
     """
     logger.info(f"Processing {url} with general web engine...")
@@ -128,15 +150,12 @@ def convert_general_website(
             if traf_title:
                 title = traf_title
             else:
-                try:
-                    title = str(Document(raw_content).title() or "")
-                except Exception:
-                    title = ""
+                title = _html_title(BeautifulSoup(raw_content, "lxml"))
             if not title:
                 title = _extract_markdown_title(md_body, url)
         else:
-            logger.info(f"Falling back to Readability engine for {url}...")
-            md_body, title = _extract_with_readability(raw_content)
+            logger.info(f"Falling back to bs4 engine for {url}...")
+            md_body, title = _extract_with_bs4(raw_content)
 
     # Download images and update links
     logger.info("Downloading images and updating links...")
