@@ -70,14 +70,19 @@ def find_unverified_numbers(markdown: str, source: str) -> list[str]:
     return unverified
 
 
-class _ExtractedContent(BaseModel):
-    model_config = ConfigDict(extra="allow")
+class _ResponseSchema(BaseModel):
+    """Schema sent to Gemini. Must not allow extras: ``additionalProperties`` is rejected by the
+    Gemini Developer API (only Vertex accepts it)."""
 
     title: str | None = None
     author: str | None = None
     date: str | None = None
     content_markdown: str = ""
     tags: list[str] = []
+
+
+class _ExtractedContent(_ResponseSchema):
+    model_config = ConfigDict(extra="allow")
 
 
 def _parse_fallback(raw_text: str | None) -> _ExtractedContent | None:
@@ -138,7 +143,7 @@ def extract_with_llm(
         config = types.GenerateContentConfig(
             system_instruction=prompt,
             response_mime_type="application/json",
-            response_schema=None if schema else _ExtractedContent,
+            response_schema=None if schema else _ResponseSchema,
             temperature=1.0,
             automatic_function_calling=gemini.NO_AFC,
             thinking_config=gemini.LOW_THINKING if model == Models.GEMINI_FLASH else None,
@@ -147,7 +152,11 @@ def extract_with_llm(
         response = client.models.generate_content(model=model, contents=html_or_text, config=config)
         gemini.usage_tracker().record(model, response)
 
-        parsed = response.parsed if isinstance(response.parsed, _ExtractedContent) else None
+        parsed: _ExtractedContent | None = None
+        if isinstance(response.parsed, _ExtractedContent):
+            parsed = response.parsed
+        elif isinstance(response.parsed, _ResponseSchema):
+            parsed = _ExtractedContent.model_validate(response.parsed.model_dump())
         if parsed is None:
             parsed = _parse_fallback(response.text)
             if parsed is None:

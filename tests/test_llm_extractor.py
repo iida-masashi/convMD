@@ -89,3 +89,36 @@ def test_extract_with_llm_failure(mock_get_client, tmp_path):
 
     result = extract_with_llm("<html></html>", tmp_path)
     assert result is None
+
+
+@patch("convmd.core.gemini.get_client")
+def test_response_schema_has_no_additional_properties(mock_get_client, tmp_path):
+    """Gemini Developer API rejects ``additionalProperties`` in response_schema (live failure)."""
+    import json
+
+    mock_client = MagicMock()
+    mock_get_client.return_value = mock_client
+    mock_response = MagicMock()
+    mock_response.parsed = None
+    mock_response.text = '{"title": "T", "content_markdown": "body text"}'
+    mock_client.models.generate_content.return_value = mock_response
+
+    assert extract_with_llm("<html></html>", tmp_path, url="http://t.com") is not None
+
+    schema = mock_client.models.generate_content.call_args.kwargs["config"].response_schema
+    assert schema is not None
+    assert '"additionalProperties":' not in json.dumps(schema.model_json_schema())
+
+
+@patch("convmd.core.gemini.get_client")
+def test_extract_with_llm_accepts_strict_schema_parsed(mock_get_client, tmp_path):
+    from convmd.core.llm_extractor import _ResponseSchema
+
+    mock_client = MagicMock()
+    mock_get_client.return_value = mock_client
+    mock_response = MagicMock()
+    mock_response.parsed = _ResponseSchema(title="Strict", content_markdown="strict body")
+    mock_client.models.generate_content.return_value = mock_response
+
+    path = extract_with_llm("<html></html>", tmp_path, url="http://t.com")
+    assert path is not None and "strict body" in path.read_text(encoding="utf-8")
