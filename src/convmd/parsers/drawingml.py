@@ -152,7 +152,7 @@ class Drawing:
 class Xform:
     """Maps child-space coordinates of nested groups to sheet/slide space."""
 
-    def __init__(self, sx=1.0, sy=1.0, tx=0.0, ty=0.0):
+    def __init__(self, sx: float = 1.0, sy: float = 1.0, tx: float = 0.0, ty: float = 0.0) -> None:
         self.sx, self.sy, self.tx, self.ty = sx, sy, tx, ty
 
     def pt(self, x: float, y: float) -> tuple[float, float]:
@@ -193,7 +193,7 @@ def _add_shape(el: ET.Element, xf: Xform, out: Drawing) -> None:
     sp_pr = child(el, "spPr")
     xfrm = child(sp_pr, "xfrm")
     off, ext = child(xfrm, "off"), child(xfrm, "ext")
-    if off is None or ext is None:
+    if xfrm is None or off is None or ext is None:
         return  # position inherited from a layout/placeholder: not part of a drawn diagram
     ox, oy = _int(off.get("x")), _int(off.get("y"))
     ex, ey = _int(ext.get("cx")), _int(ext.get("cy"))
@@ -241,7 +241,7 @@ def _add_shape(el: ET.Element, xf: Xform, out: Drawing) -> None:
 def _dist_to_rect(p: tuple[float, float], s: Shape) -> float:
     dx = max(s.x - p[0], 0, p[0] - (s.x + s.cx))
     dy = max(s.y - p[1], 0, p[1] - (s.y + s.cy))
-    return (dx * dx + dy * dy) ** 0.5
+    return float((dx * dx + dy * dy) ** 0.5)
 
 
 def _nearest(p: tuple[float, float], shapes: list[Shape]) -> Shape | None:
@@ -499,11 +499,13 @@ def smartart_markdown(root: ET.Element) -> str:
                 emit(c)
                 lines.append(f"    {keys[n]} --> {keys[c]}")
 
-        for t in tops:
-            emit(t)
+        for top in tops:
+            emit(top)
     elif any(w in doc_layout for w in ("process", "chevron", "arrow", "cycle", "timeline")):
         lines = ["flowchart LR"] + ["    " + node(t) for t in tops]
-        lines += [f"    {keys[a]} --> {keys[b]}" for a, b in zip(tops, tops[1:])]
+        lines += [
+            f"    {keys[p]} --> {keys[q]}" for p, q in zip(tops, tops[1:], strict=False)
+        ]
         if "cycle" in doc_layout and len(tops) > 2:
             lines.append(f"    {keys[tops[-1]]} --> {keys[tops[0]]}")
     else:

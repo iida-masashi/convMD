@@ -4,8 +4,8 @@ import urllib.parse
 import zipfile
 import zlib
 
-from convmd.parsers.diagrams import drawio_to_markdown, vsdx_to_markdown
 from convmd.parsers import local_formats
+from convmd.parsers.diagrams import drawio_to_markdown, vsdx_to_markdown
 from convmd.parsers.local_formats import convert_local_file, eml_to_markdown, notebook_to_markdown
 from convmd.pipeline import process_target
 

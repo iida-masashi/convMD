@@ -166,7 +166,7 @@ def convert_github_discussion(owner: str, repo: str, num: str, output_dir: Path)
         return None
 
     def login(x: dict) -> str:
-        return (x.get("author") or {}).get("login", "?")
+        return str((x.get("author") or {}).get("login", "?"))
 
     answer_id = (d.get("answer") or {}).get("id")
     parts = [

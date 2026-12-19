@@ -13,16 +13,21 @@ from __future__ import annotations
 
 import email
 import email.policy
+import enum
 import json
 import logging
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Final
 
 from convmd.core.utils import generate_frontmatter, sanitize_filename, unique_output_path
 
 logger = logging.getLogger(__name__)
 
-NOT_HANDLED = object()
+class _Sentinel(enum.Enum):
+    NOT_HANDLED = enum.auto()
+
+
+NOT_HANDLED: Final = _Sentinel.NOT_HANDLED
 
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tif", ".tiff"}
 _MAX_OUTPUT_CHARS = 2000  # per notebook output; long dumps are truncated
@@ -35,12 +40,13 @@ _IMAGE_PROMPT = (
 
 
 # ---------------------------------------------------------------- eml
-def _decode_part(part: email.message.EmailMessage) -> str:
+def _decode_part(part: email.message.MIMEPart) -> str:
     try:
-        return part.get_content()
+        return str(part.get_content())
     except (LookupError, UnicodeDecodeError):
-        payload = part.get_payload(decode=True) or b""
-        return payload.decode("utf-8", errors="replace")
+        payload = part.get_payload(decode=True)
+        data = payload if isinstance(payload, bytes) else b""
+        return data.decode("utf-8", errors="replace")
 
 
 def eml_to_markdown(path: Path) -> str:
@@ -71,7 +77,7 @@ def eml_to_markdown(path: Path) -> str:
 
 
 # ---------------------------------------------------------------- ipynb
-def _join(src) -> str:
+def _join(src: object) -> str:
     return "".join(src) if isinstance(src, list) else str(src or "")
 
 
@@ -146,7 +152,7 @@ def _convert_text(path: Path) -> tuple[str, list[str], dict | None]:
 
 
 _HANDLED: dict[str, Callable] = {
-    **{s: _convert_text for s in (".drawio", ".vsdx", ".eml", ".ipynb", *IMAGE_SUFFIXES)},
+    **dict.fromkeys((".drawio", ".vsdx", ".eml", ".ipynb", *IMAGE_SUFFIXES), _convert_text),
 }
 
 
@@ -154,7 +160,9 @@ def handles(path: Path) -> bool:
     return path.suffix.lower() in _HANDLED
 
 
-def convert_local_file(file_path: Path, output_dir: Path, *, source_url: str | None = None):
+def convert_local_file(
+    file_path: Path, output_dir: Path, *, source_url: str | None = None
+) -> Path | None | _Sentinel:
     """Convert ``file_path`` and write the Markdown; ``NOT_HANDLED`` if the suffix is not ours."""
     if not handles(file_path):
         return NOT_HANDLED

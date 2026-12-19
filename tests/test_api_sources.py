@@ -1,8 +1,8 @@
 from urllib.parse import urlparse
 
+from convmd import routing
 from convmd.parsers.media import arxiv, egov, kokkai
 from convmd.parsers.sns import bluesky, github, mastodon
-from convmd import routing
 
 
 def _read(p):

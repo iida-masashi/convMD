@@ -12,8 +12,8 @@ import base64
 import logging
 import re
 import urllib.parse
-import zlib
 import zipfile
+import zlib
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
@@ -72,7 +72,8 @@ def _decode_diagram(diagram: ET.Element) -> ET.Element | None:
         return None
     try:
         raw = zlib.decompress(base64.b64decode(payload), -15)
-        return dml.fromstring(urllib.parse.unquote(raw.decode("utf-8")))
+        parsed: ET.Element | None = dml.fromstring(urllib.parse.unquote(raw.decode("utf-8")))
+        return parsed
     except (ValueError, zlib.error, ET.ParseError):
         return None
 
@@ -81,7 +82,7 @@ def _drawio_page(model: ET.Element) -> dml.Drawing:
     d = dml.Drawing()
     cells = dml.descendants(model, "mxCell")
     # <object>/<UserObject> wrap a cell and carry the label + id
-    wrapped: dict[str, ET.Element] = {}
+    wrapped: dict[int, ET.Element] = {}
     for w in dml.descendants(model, "object") + dml.descendants(model, "UserObject"):
         inner = dml.child(w, "mxCell")
         if inner is not None:
@@ -119,13 +120,13 @@ def _drawio_page(model: ET.Element) -> dml.Drawing:
         elif c.get("vertex") == "1" and c.get("parent") not in edge_ids:
             x = float(geo.get("x", 0)) if geo is not None else 0.0
             y = float(geo.get("y", 0)) if geo is not None else 0.0
-            w = float(geo.get("width", 0)) if geo is not None else 0.0
+            wd = float(geo.get("width", 0)) if geo is not None else 0.0
             h = float(geo.get("height", 0)) if geo is not None else 0.0
             is_tb = "text" in st and "fillColor" not in st and "strokeColor" not in st
             d.shapes.append(
                 dml.Shape(
                     cid, cell_label(c), _drawio_prst(st),
-                    x * _EMU_PER_PX, y * _EMU_PER_PX, w * _EMU_PER_PX, h * _EMU_PER_PX,
+                    x * _EMU_PER_PX, y * _EMU_PER_PX, wd * _EMU_PER_PX, h * _EMU_PER_PX,
                     is_textbox=is_tb,
                 )
             )
@@ -213,10 +214,10 @@ def _visio_page(root: ET.Element, masters: dict[str, str]) -> dml.Drawing:
                         label=text,
                     )
                 )
-            elif sh.get("Type") == "Group" and dml.child(sh, "Shapes") is not None:
+            elif sh.get("Type") == "Group" and (group_shapes := dml.child(sh, "Shapes")) is not None:
                 gx = _f(cells.get("PinX")) - _f(cells.get("LocPinX"))
                 gy = _f(cells.get("PinY")) - _f(cells.get("LocPinY"))
-                visit(dml.child(sh, "Shapes"), ox + gx, oy + gy)
+                visit(group_shapes, ox + gx, oy + gy)
                 if text:
                     d.shapes.append(_visio_shape(sid, text, cells, masters.get(sh.get("Master", ""), ""), ox, oy))
             else:

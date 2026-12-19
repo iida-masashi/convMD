@@ -22,7 +22,7 @@ _HEADING = {"Part": "##", "Chapter": "##", "Section": "###", "Subsection": "####
 _SKIP_TEXT = {"Rt"}  # ruby readings
 
 
-def _text(node) -> str:
+def _text(node: str | dict) -> str:
     if isinstance(node, str):
         return node
     if node.get("tag") in _SKIP_TEXT:
