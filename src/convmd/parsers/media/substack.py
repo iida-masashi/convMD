@@ -1,16 +1,14 @@
-"""Substack newsletter fetcher (Readability fallback)."""
+"""Substack newsletter fetcher (Trafilatura + bs4 fallback)."""
 
 from __future__ import annotations
 
 import logging
 from pathlib import Path
 
-from markdownify import markdownify as md
-from readability import Document  # type: ignore
-
 from convmd.core.download import process_images
 from convmd.core.http import get_html
 from convmd.core.utils import generate_frontmatter, sanitize_filename, unique_output_path
+from convmd.parsers.general import extract_article
 
 logger = logging.getLogger(__name__)
 
@@ -20,9 +18,7 @@ def convert_substack(url: str, output_dir: Path) -> Path | None:
     if not html:
         return None
 
-    doc = Document(html)
-    title = doc.title()
-    md_body = md(doc.summary(), heading_style="ATX")
+    md_body, title = extract_article(html, url)
     md_body = process_images(md_body, url, output_dir)
     frontmatter = generate_frontmatter(title, url, tags=["substack", "newsletter"])
 

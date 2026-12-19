@@ -220,35 +220,50 @@ def _postprocess_outputs(files: list[Path], cfg: RunConfig) -> None:
             logger.warning(f"Quality check: {path.name}: {problem}")
 
 
-def extract_phase(cfg: RunConfig, start_time: float) -> list[Path]:
-    """Run parsers and return newly generated Markdown files."""
+def _extract_batch(cfg: RunConfig) -> list[Path]:
+    """--input-file / --retry-failed: process a list of targets, record failures."""
+    from convmd.core.batch import read_failed_targets, read_targets_file, write_failed_targets
+
+    if cfg.retry_failed and cfg.input_file:
+        logger.warning("Both --input-file and --retry-failed given; using --retry-failed.")
+
+    if cfg.retry_failed:
+        targets = read_failed_targets(cfg.output_dir)
+    else:
+        assert cfg.input_file is not None  # guaranteed by the caller's branch condition
+        targets = read_targets_file(cfg.input_file)
+    logger.info(f"Batch mode: processing {len(targets)} targets.")
+    results, failed = _process_batch(targets, cfg)
+    write_failed_targets(cfg.output_dir, failed)
+    if failed:
+        logger.warning(
+            f"{len(failed)}/{len(targets)} targets failed; see "
+            f"{cfg.output_dir / '.convmd_failed.txt'} (rerun with --retry-failed)."
+        )
+    batch_md = sorted({p for p in results if p.suffix.lower() == ".md"})
+    _postprocess_outputs(batch_md, cfg)
+    return batch_md
+
+
+def _process_many(items: list[tuple[str, Path]], cfg: RunConfig, workers: int) -> list[Path]:
+    """Run ``process_target`` over (target, path) pairs, in parallel when worthwhile."""
     from concurrent.futures import ThreadPoolExecutor
 
-    if cfg.retry_failed or cfg.input_file:
-        from convmd.core.batch import read_failed_targets, read_targets_file, write_failed_targets
+    def run(item: tuple[str, Path]) -> Path | None:
+        target, path = item
+        return process_target(target, path, cfg.output_dir, cfg)
 
-        if cfg.retry_failed and cfg.input_file:
-            logger.warning("Both --input-file and --retry-failed given; using --retry-failed.")
+    if workers <= 1 or len(items) <= 1:
+        outputs = [run(item) for item in items]
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            outputs = list(executor.map(run, items))
+    return [p for p in outputs if p]
 
-        if cfg.retry_failed:
-            targets = read_failed_targets(cfg.output_dir)
-        else:
-            assert cfg.input_file is not None  # guaranteed by the `cfg.input_file` branch condition
-            targets = read_targets_file(cfg.input_file)
-        logger.info(f"Batch mode: processing {len(targets)} targets.")
-        results, failed = _process_batch(targets, cfg)
-        write_failed_targets(cfg.output_dir, failed)
-        if failed:
-            logger.warning(
-                f"{len(failed)}/{len(targets)} targets failed; see "
-                f"{cfg.output_dir / '.convmd_failed.txt'} (rerun with --retry-failed)."
-            )
-        batch_md = sorted({p for p in results if p.suffix.lower() == ".md"})
-        _postprocess_outputs(batch_md, cfg)
-        return batch_md
 
+def _extract_targets(cfg: RunConfig) -> list[Path]:
+    """Process a directory, a crawled URL set, or a single target."""
     target_path = Path(cfg.target)
-    results = []
     workers = max(1, getattr(cfg, "workers", 4))
 
     if target_path.exists() and target_path.is_dir():
@@ -258,43 +273,27 @@ def extract_phase(cfg: RunConfig, start_time: float) -> list[Path]:
             for fp in target_path.rglob("*")
             if fp.is_file() and not any(part.startswith(".") for part in fp.parts)
         ]
-        if workers <= 1 or len(dir_files) <= 1:
-            for file_path in dir_files:
-                p = process_target(str(file_path), file_path, cfg.output_dir, cfg)
-                if p:
-                    results.append(p)
-        else:
-            with ThreadPoolExecutor(max_workers=workers) as executor:
-                for p in executor.map(
-                    lambda fp: process_target(str(fp), fp, cfg.output_dir, cfg), dir_files
-                ):
-                    if p:
-                        results.append(p)
-    else:
-        is_url = not (target_path.exists() and target_path.is_file())
-        if is_url and cfg.depth > 0:
-            logger.info(
-                f"Depth > 0 specified. Crawling URLs from {cfg.target} up to depth {cfg.depth}..."
-            )
-            from convmd.core.crawler import crawl_urls
+        return _process_many([(str(fp), fp) for fp in dir_files], cfg, workers)
 
-            crawled = crawl_urls(cfg.target, cfg.depth)
-            if workers <= 1 or len(crawled) <= 1:
-                for url in crawled:
-                    p = process_target(url, Path(url), cfg.output_dir, cfg)
-                    if p:
-                        results.append(p)
-            else:
-                with ThreadPoolExecutor(max_workers=workers) as executor:
-                    for p in executor.map(
-                        lambda u: process_target(u, Path(u), cfg.output_dir, cfg), crawled
-                    ):
-                        if p:
-                            results.append(p)
-        else:
-            p = process_target(cfg.target, target_path, cfg.output_dir, cfg)
-            if p:
-                results.append(p)
+    is_url = not (target_path.exists() and target_path.is_file())
+    if is_url and cfg.depth > 0:
+        logger.info(
+            f"Depth > 0 specified. Crawling URLs from {cfg.target} up to depth {cfg.depth}..."
+        )
+        from convmd.core.crawler import crawl_urls
+
+        crawled = crawl_urls(cfg.target, cfg.depth)
+        return _process_many([(url, Path(url)) for url in crawled], cfg, workers)
+
+    return _process_many([(cfg.target, target_path)], cfg, workers)
+
+
+def extract_phase(cfg: RunConfig, start_time: float) -> list[Path]:
+    """Run parsers and return newly generated Markdown files."""
+    if cfg.retry_failed or cfg.input_file:
+        return _extract_batch(cfg)
+
+    results = _extract_targets(cfg)
 
     # Backup: scan for newly created files (handles multi-file outputs like crawling)
     new_md_set: set[Path] = {p for p in results if p.suffix.lower() == ".md"}

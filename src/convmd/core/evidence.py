@@ -55,7 +55,9 @@ _DOMAIN_RULES: tuple[tuple[str, str], ...] = (
 
 def sanitize_theme(theme: str) -> Path | None:
     """Validate an explicit theme as a safe relative subfolder path."""
-    if Path(theme.strip()).is_absolute():
+    stripped = theme.strip()
+    # A leading separator is absolute on POSIX but only "rooted" on Windows, so check both.
+    if Path(stripped).is_absolute() or stripped.startswith(("/", "\\")):
         logger.warning(f"--evidence-theme must be relative: {theme!r}; ignoring.")
         return None
     cleaned = theme.strip().strip("/")
