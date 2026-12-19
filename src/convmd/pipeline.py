@@ -50,7 +50,7 @@ def _convert_local_file(
 
     from convmd.parsers.local_formats import NOT_HANDLED, convert_local_file
 
-    local: Path | None = convert_local_file(
+    local = convert_local_file(
         target_path, output_dir, source_url=cfg.source_url if cfg else None
     )
     if local is not NOT_HANDLED:
