@@ -42,7 +42,7 @@ URLやターゲットを見て以下の表で判断する。convMDはドメイ�
 | 上記以外で静的抽出が失敗しそうなサイト | `--ai-extract` | Gemini DOM解析にフォールバック（自動でも失敗時/本文100文字未満で発動する） |
 | Office/PDF (`.pptx/.xlsx/.docx/.pdf`) | （なし） | `anydoc`（優先） / `markitdown`（フォールバック）経由 |
 | note記事単体 (`note.com/<urlname>/n/<key>`) | （なし） | note APIで本文取得。クリエイターURLは最新記事一覧の一括取得 |
-| 一般的なニュース/ブログ・SNS（Zenn, Qiita, note, Wikipedia, GitHub, Reddit, HN, はてな, Substack, Medium） | （なし） | 専用パーサーまたはReadability相当で抽出 |
+| 一般的なニュース/ブログ・SNS（Zenn, Qiita, note, Wikipedia, GitHub, Reddit, HN, はてな, Substack, Medium） | （なし） | 専用パーサーまたは汎用抽出（trafilatura + BeautifulSoup）で抽出 |
 | 直接取得が403・文字化け・空抽出になるサイト | （なし・自動） | Parallel MCP `web_fetch` フォールバックが自動発動（`extraction: "parallel_web_fetch"` と原典URL明記）。止める場合は `--no-parallel-fallback` |
 | Vaultの `sources/<主題>/` へエビデンス保存 | `--evidence-theme sources/<主題>/<小主題>` または `--evidence-auto` | 日付・バッチ名フォルダを作らず主題フォルダへ振り分け。`.convmd-evidence.yaml` でキーワード→フォルダを上書き可 |
 

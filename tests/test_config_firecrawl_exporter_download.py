@@ -86,7 +86,8 @@ def test_firecrawl_returns_raw_html(monkeypatch):
     client.scrape.return_value = MagicMock(raw_html="<html>ok</html>")
     _fake_firecrawl(monkeypatch, client)
     assert firecrawl_fallback.get_html_with_firecrawl("https://e.com", 12.7) == "<html>ok</html>"
-    assert client.scrape.call_args.kwargs == {"formats": ["rawHtml"], "timeout": 12}
+    # Firecrawl v2 takes the timeout in milliseconds (minimum 1000); convMD works in seconds.
+    assert client.scrape.call_args.kwargs == {"formats": ["rawHtml"], "timeout": 12700}
 
 
 def test_firecrawl_empty_html_returns_none(monkeypatch):
@@ -276,3 +277,29 @@ def test_process_images_prepare_error_is_swallowed(tmp_path):
     with patch("convmd.core.download._prepare_image_target", side_effect=ValueError("x")):
         md = "![a](https://e.com/a.png)"
         assert download.process_images(md, "https://e.com", tmp_path) == md
+
+
+def test_firecrawl_trusts_the_os_certificate_store_before_connecting(monkeypatch):
+    """Firecrawl's SDK uses certifi only, which can lack the API host's issuer on
+    some machines; the OS store (truststore) must be active before the client is built."""
+    order: list[str] = []
+    ts = types.ModuleType("truststore")
+    ts.inject_into_ssl = lambda: order.append("inject")  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "truststore", ts)
+
+    client = MagicMock()
+    client.scrape.return_value = MagicMock(raw_html="<html/>")
+    mod = types.ModuleType("firecrawl")
+    mod.Firecrawl = lambda: (order.append("client"), client)[1]  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "firecrawl", mod)
+
+    assert firecrawl_fallback.get_html_with_firecrawl("https://e.com", 5) == "<html/>"
+    assert order == ["inject", "client"]
+
+
+def test_firecrawl_still_works_when_truststore_is_missing(monkeypatch):
+    monkeypatch.setitem(sys.modules, "truststore", None)  # makes `import truststore` raise
+    client = MagicMock()
+    client.scrape.return_value = MagicMock(raw_html="<html/>")
+    _fake_firecrawl(monkeypatch, client)
+    assert firecrawl_fallback.get_html_with_firecrawl("https://e.com", 5) == "<html/>"

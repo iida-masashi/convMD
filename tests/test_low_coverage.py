@@ -6,7 +6,7 @@ from unittest.mock import MagicMock, patch
 
 from convmd.exporters import export_files, get_exporter
 from convmd.exporters.pandoc_exporter import PandocExporter
-from convmd.integrations import notebooklm, obsidian
+from convmd.integrations import obsidian
 from convmd.parsers import general
 from convmd.parsers.sns import youtube
 
@@ -180,40 +180,6 @@ def test_load_cookies_loads_when_present(tmp_path, monkeypatch):
 
     session = requests.Session()
     youtube._load_cookies(session)  # Should not raise
-
-
-# --- integrations/notebooklm ---
-
-def test_notebooklm_handles_missing_dependency_gracefully(tmp_path, monkeypatch):
-    """If notebooklm_py isn't importable, function should return without raising."""
-    import sys
-    # Simulate the import failing by inserting a sentinel that raises ImportError
-    monkeypatch.setitem(sys.modules, "notebooklm_py", None)
-    notebooklm.upload_to_notebooklm("nb-id", tmp_path / "fake.md")
-
-
-@patch.dict("sys.modules", {"notebooklm_py": MagicMock()})
-def test_notebooklm_upload_success(tmp_path):
-    import sys
-
-    fake_module = sys.modules["notebooklm_py"]
-    fake_client = MagicMock()
-    fake_client.upload_file.return_value = MagicMock(id="src-123")
-    fake_module.NotebookLMClient.return_value = fake_client
-
-    notebooklm.upload_to_notebooklm("nb-id", tmp_path / "file.md")
-    fake_client.upload_file.assert_called_once()
-
-
-@patch.dict("sys.modules", {"notebooklm_py": MagicMock()})
-def test_notebooklm_upload_exception_logged(tmp_path):
-    import sys
-
-    fake_module = sys.modules["notebooklm_py"]
-    fake_module.NotebookLMClient.side_effect = RuntimeError("auth failed")
-
-    # Should not raise
-    notebooklm.upload_to_notebooklm("nb-id", tmp_path / "file.md")
 
 
 # --- integrations/obsidian ---

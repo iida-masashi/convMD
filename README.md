@@ -273,6 +273,9 @@ uv run python -m convmd.cli doctor
 ```bash
 # stdio トランスポート（既定）で MCP サーバーを起動
 uv run python -m convmd.cli mcp
+
+# トランスポートを指定する場合（`--transport stdio|sse|streamable-http`、既定 stdio）
+uv run python -m convmd.cli mcp --transport streamable-http
 ```
 
 Claude Desktop 等の `mcpServers` 設定例:
@@ -334,6 +337,7 @@ uv run python -m convmd.cli https://example.com/news --interval 30   # 30分ご�
 
 ### その他の実行オプション
 - `--workers <N>`: バッチ変換・ディレクトリ処理・インライン画像ダウンロード・IIIF連番OCRの並列ワーカー数（既定 `4`）。
+- `--notebooklm <ノートブックID>`: 変換した Markdown を NotebookLM のソースとして追加します（`uv sync --extra notebooklm` と `notebooklm login` が必要）。
 - `--open-obsidian`: 処理完了後、`--obsidian-vault` で指定したVaultをObsidian URIスキーム（`obsidian://open?vault=<Vault名>`）で開きます。`--obsidian-vault` 未指定の場合は警告を表示します。
 - `--no-cache`: `.convmd.db` によるキャッシュ・差分スキップを無効化し、常に再取得・再処理します。出力先に `.convmd.db` と `.chroma_db`（埋め込み）を作りません。
 - `--origin-line`: 各出力の frontmatter 直後に `> 原典URL: <source>` を挿入します（frontmatter の `source:` を表示しない公開環境向け。`.convmd.yaml` の `origin_line: true` でも指定可）。
@@ -416,6 +420,7 @@ src/convmd/
 ├── routing.py        # URL ドメイン別の動的ディスパッチ（プラグイン追加に強い）
 ├── constants.py      # サフィックス・モデル名・タイムアウトの単一の真実
 ├── config.py         # 出力先解決（副作用なし）
+├── config_file.py    # .convmd.yaml の読み込み
 ├── exporters/        # md / json / pandoc(epub,pdf,docx,html)
 ├── commands/         # find / doctor / mcp サブコマンド
 ├── core/
@@ -423,6 +428,10 @@ src/convmd/
 │   ├── gemini.py        # Gemini API 集中化（ThinkingConfig・Native PDF対応）+ UsageTracker
 │   ├── cache.py         # SQLite ベースのキャッシュ & unified diff
 │   ├── batch.py         # --input-file / --retry-failed の失敗リスト管理（失敗分類付き）
+│   ├── frontmatter.py   # frontmatter の読み取り（parse_frontmatter / read_frontmatter_scalar）
+│   ├── quality.py       # 変換後の出力チェック / --origin-line
+│   ├── browser4.py      # browser4-cli ラッパ（JS描画フォールバック）
+│   ├── firecrawl_fallback.py # Firecrawl フォールバック（JS描画の最後の手段、要 FIRECRAWL_API_KEY）
 │   ├── failures.py      # 取得失敗の分類（403/404/429/5xx/timeout/DNS/TLS/文字化け/空抽出）と記録
 │   ├── parallel_fallback.py # Parallel MCP web_fetch フォールバック（429で停止、原典明記）
 │   ├── evidence.py      # エビデンス主題フォルダ振り分け（--evidence-theme / --evidence-auto）
@@ -436,8 +445,9 @@ src/convmd/
 │   └── utils.py         # フロントマター / ファイル名サニタイズ / 同名回避（unique_output_path）
 ├── parsers/          # 各プラットフォーム別のパーサ群
 │   ├── general.py      # trafilatura (Tier 1) + bs4 フォールバック + Content Negotiation
+│   ├── common.py       # save_markdown（共通の保存処理）
 │   ├── office.py       # anydoc → markitdown → Gemini Native PDF 自動フォールバック
-│   ├── media/        # zenn, qiita, wikipedia, kokusho, naj, ndl, audio, hatena, substack, medium, speakerdeck, podcast, edinet
-│   └── sns/          # note, grok(X/Twitter), youtube, github, reddit, hackernews
+│   ├── media/        # zenn, qiita, wikipedia, kokusho, naj, ndl, audio, hatena, substack, medium, speakerdeck, podcast, edinet, arxiv, egov, kokkai
+│   └── sns/          # note, grok(X/Twitter), youtube, github, reddit, hackernews, bluesky, mastodon
 └── integrations/     # notebooklm / obsidian(_rest) / notion / slack / vault_tags
 ```
