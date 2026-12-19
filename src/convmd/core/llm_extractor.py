@@ -7,6 +7,7 @@ import logging
 import re
 import unicodedata
 from pathlib import Path
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
@@ -116,6 +117,94 @@ def _parse_fallback(raw_text: str | None) -> _ExtractedContent | None:
         return None
 
 
+_RESERVED_EXTRA_KEYS = frozenset(
+    {"title", "source", "created_at", "tags", "author", "date", "content_markdown"}
+)
+
+
+def _build_generate_config(model: str, schema: str | None) -> Any:
+    """Build the GenerateContentConfig; a custom ``schema`` skips response_schema."""
+    from google.genai import types
+
+    # A custom schema asks the model for fields _ExtractedContent doesn't declare, so
+    # response_schema (which strictly constrains output) must be skipped in that case.
+    prompt = _SYSTEM_PROMPT
+    if schema:
+        prompt += _CUSTOM_SCHEMA_JSON_PROMPT + schema
+
+    return types.GenerateContentConfig(
+        system_instruction=prompt,
+        response_mime_type="application/json",
+        response_schema=None if schema else _ResponseSchema,
+        temperature=1.0,
+        automatic_function_calling=gemini.NO_AFC,
+        thinking_config=gemini.LOW_THINKING if model == Models.GEMINI_FLASH else None,
+    )
+
+
+def _resolve_parsed(response: Any) -> _ExtractedContent | None:
+    """Take ``response.parsed`` when usable, else recover from ``response.text``."""
+    parsed: _ExtractedContent | None = None
+    if isinstance(response.parsed, _ExtractedContent):
+        parsed = response.parsed
+    elif isinstance(response.parsed, _ResponseSchema):
+        parsed = _ExtractedContent.model_validate(response.parsed.model_dump())
+    if parsed is None:
+        parsed = _parse_fallback(response.text)
+    return parsed
+
+
+def _build_extra_frontmatter(parsed: _ExtractedContent, unverified: list[str]) -> dict[str, object]:
+    """Assemble the frontmatter ``extra`` mapping (warns about unverified numbers)."""
+    extra: dict[str, object] = {"extraction": "ai", "evidence_type": "ai_mediated"}
+    if unverified:
+        logger.warning(
+            f"{len(unverified)} number(s) in the AI extract were not found in the source: "
+            f"{', '.join(unverified[:_MAX_LISTED_UNVERIFIED])}"
+        )
+        extra["unverified_numbers"] = unverified[:_MAX_LISTED_UNVERIFIED]
+    if parsed.author:
+        extra["author"] = parsed.author
+    if parsed.date:
+        extra["date"] = parsed.date
+    if parsed.model_extra:
+        for key, value in parsed.model_extra.items():
+            if value is not None and key not in extra and key not in _RESERVED_EXTRA_KEYS:
+                extra[key] = value
+    return extra
+
+
+def _caution_callout(unverified: list[str]) -> str:
+    if not unverified:
+        return ""
+    return (
+        "> [!CAUTION] AI抽出\n"
+        f"> 本文中の数値{len(unverified)}件が元ページに見つかりませんでした"
+        "（frontmatter の unverified_numbers 参照）。利用前に原文で確認してください。\n\n"
+    )
+
+
+def _render_markdown(
+    parsed: _ExtractedContent, title: str, url: str | None, html_or_text: str
+) -> str | None:
+    """Render the full document, or None when the extract has no body."""
+    content_markdown = parsed.content_markdown
+    if not content_markdown:
+        logger.warning("LLM extraction returned empty content_markdown.")
+        return None
+
+    # Clean up tags
+    tags = [str(t) for t in parsed.tags if t]
+    if "ai_extract" not in tags:
+        tags.append("ai_extract")
+
+    unverified = find_unverified_numbers(content_markdown, html_or_text)
+    extra = _build_extra_frontmatter(parsed, unverified)
+    frontmatter = generate_frontmatter(title=title, url=url or "", tags=tags, extra=extra)
+    caution = _caution_callout(unverified)
+    return f"{frontmatter}\n\n# {title}\n\n{caution}{content_markdown}"
+
+
 def extract_with_llm(
     html_or_text: str,
     output_dir: Path,
@@ -132,91 +221,18 @@ def extract_with_llm(
         return None
 
     try:
-        from google.genai import types
-
-        # A custom schema asks the model for fields _ExtractedContent doesn't declare, so
-        # response_schema (which strictly constrains output) must be skipped in that case.
-        prompt = _SYSTEM_PROMPT
-        if schema:
-            prompt += _CUSTOM_SCHEMA_JSON_PROMPT + schema
-
-        config = types.GenerateContentConfig(
-            system_instruction=prompt,
-            response_mime_type="application/json",
-            response_schema=None if schema else _ResponseSchema,
-            temperature=1.0,
-            automatic_function_calling=gemini.NO_AFC,
-            thinking_config=gemini.LOW_THINKING if model == Models.GEMINI_FLASH else None,
-        )
-
+        config = _build_generate_config(model, schema)
         response = client.models.generate_content(model=model, contents=html_or_text, config=config)
         gemini.usage_tracker().record(model, response)
 
-        parsed: _ExtractedContent | None = None
-        if isinstance(response.parsed, _ExtractedContent):
-            parsed = response.parsed
-        elif isinstance(response.parsed, _ResponseSchema):
-            parsed = _ExtractedContent.model_validate(response.parsed.model_dump())
+        parsed = _resolve_parsed(response)
         if parsed is None:
-            parsed = _parse_fallback(response.text)
-            if parsed is None:
-                return None
-
-        title = parsed.title or "Untitled AI Extract"
-        content_markdown = parsed.content_markdown
-        author = parsed.author
-        date = parsed.date
-
-        if not content_markdown:
-            logger.warning("LLM extraction returned empty content_markdown.")
             return None
 
-        # Clean up tags
-        tags = [str(t) for t in parsed.tags if t]
-        if "ai_extract" not in tags:
-            tags.append("ai_extract")
-
-        unverified = find_unverified_numbers(content_markdown, html_or_text)
-        extra: dict[str, object] = {"extraction": "ai", "evidence_type": "ai_mediated"}
-        if unverified:
-            logger.warning(
-                f"{len(unverified)} number(s) in the AI extract were not found in the source: "
-                f"{', '.join(unverified[:_MAX_LISTED_UNVERIFIED])}"
-            )
-            extra["unverified_numbers"] = unverified[:_MAX_LISTED_UNVERIFIED]
-        if author:
-            extra["author"] = author
-        if date:
-            extra["date"] = date
-        reserved_extra = {
-            "title",
-            "source",
-            "created_at",
-            "tags",
-            "author",
-            "date",
-            "content_markdown",
-        }
-        if parsed.model_extra:
-            for key, value in parsed.model_extra.items():
-                if value is not None and key not in extra and key not in reserved_extra:
-                    extra[key] = value
-
-        frontmatter = generate_frontmatter(
-            title=title,
-            url=url or "",
-            tags=tags,
-            extra=extra,
-        )
-
-        caution = ""
-        if unverified:
-            caution = (
-                "> [!CAUTION] AI抽出\n"
-                f"> 本文中の数値{len(unverified)}件が元ページに見つかりませんでした"
-                "（frontmatter の unverified_numbers 参照）。利用前に原文で確認してください。\n\n"
-            )
-        full_markdown = f"{frontmatter}\n\n# {title}\n\n{caution}{content_markdown}"
+        title = parsed.title or "Untitled AI Extract"
+        full_markdown = _render_markdown(parsed, title, url, html_or_text)
+        if full_markdown is None:
+            return None
 
         safe_title = sanitize_filename(title)
         output_path = unique_output_path(output_dir, safe_title, url or "")
