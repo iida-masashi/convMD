@@ -4,7 +4,7 @@ from unittest.mock import MagicMock, patch
 from convmd.parsers.media.kokusho import convert_kokusho
 
 
-@patch("convmd.parsers.media.kokusho.httpx.get")
+@patch("convmd.parsers.media.kokusho.get_response")
 @patch("convmd.parsers.media.kokusho.process_iiif_manifest")
 @patch("pathlib.Path.write_text")
 def test_convert_kokusho_success(mock_write_text, mock_process_iiif, mock_get, tmp_path):

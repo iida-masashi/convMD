@@ -3,7 +3,7 @@ from unittest.mock import MagicMock, patch
 from convmd.integrations.slack import send_to_slack
 
 
-@patch("convmd.integrations.slack.httpx.Client")
+@patch("convmd.core.http.httpx.Client")
 def test_send_to_slack_success(mock_client_class):
     mock_client_instance = MagicMock()
     mock_client_class.return_value.__enter__.return_value = mock_client_instance
@@ -19,7 +19,7 @@ def test_send_to_slack_success(mock_client_class):
     )
 
 
-@patch("convmd.integrations.slack.httpx.Client")
+@patch("convmd.core.http.httpx.Client")
 def test_send_to_slack_empty_url(mock_client_class):
     send_to_slack("", "Hello World")
     mock_client_class.assert_not_called()

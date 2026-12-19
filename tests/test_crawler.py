@@ -3,14 +3,14 @@ from unittest.mock import MagicMock, patch
 from convmd.core.crawler import crawl_urls
 
 
-@patch("convmd.core.crawler.httpx.Client")
+@patch("convmd.core.http.httpx.Client")
 def test_crawl_urls_depth_0(mock_client):
     urls = crawl_urls("http://example.com/start", 0)
     assert urls == ["http://example.com/start"]
     mock_client.assert_not_called()
 
 
-@patch("convmd.core.crawler.httpx.Client")
+@patch("convmd.core.http.httpx.Client")
 def test_crawl_urls_depth_1(mock_client_class):
     mock_client_instance = MagicMock()
     mock_client_class.return_value.__enter__.return_value = mock_client_instance

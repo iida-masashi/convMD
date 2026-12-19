@@ -12,7 +12,7 @@ from markdownify import markdownify as md
 
 from convmd.core.download import process_images
 from convmd.core.http import get_html
-from convmd.core.utils import generate_frontmatter, sanitize_filename, unique_output_path
+from convmd.parsers.common import save_markdown
 
 logger = logging.getLogger(__name__)
 
@@ -68,9 +68,4 @@ def convert_wikipedia(url: str, output_dir: Path) -> Path | None:
     )
     md_body = process_images(md_body, f"https://{lang}.wikipedia.org", output_dir)
 
-    frontmatter = generate_frontmatter(display_title, url, tags=["wikipedia", lang])
-
-    file_path = unique_output_path(output_dir, sanitize_filename(display_title), url)
-    file_path.write_text(frontmatter + md_body, encoding="utf-8")
-    logger.info(f"Saved Wikipedia article to {file_path}")
-    return file_path
+    return save_markdown(display_title, url, ["wikipedia", lang], md_body, output_dir)

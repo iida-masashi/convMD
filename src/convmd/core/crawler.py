@@ -5,11 +5,10 @@ from __future__ import annotations
 import logging
 from urllib.parse import urljoin, urlparse
 
-import httpx
 from bs4 import BeautifulSoup
 
 from convmd.constants import CRAWL_TIMEOUT, USER_AGENT
-from convmd.core.http import _verify_default
+from convmd.core.http import get_client
 
 logger = logging.getLogger(__name__)
 
@@ -24,9 +23,7 @@ def crawl_urls(start_url: str, max_depth: int) -> list[str]:
     results: list[str] = []
     base_domain = urlparse(start_url).netloc
 
-    with httpx.Client(
-        follow_redirects=True, timeout=CRAWL_TIMEOUT, verify=_verify_default()
-    ) as client:
+    with get_client(timeout=CRAWL_TIMEOUT) as client:
         while queue:
             current_url, current_depth = queue.pop(0)
             parsed_current = urlparse(current_url)

@@ -1,12 +1,12 @@
 import json
 
+from convmd.core.frontmatter import parse_frontmatter
 from convmd.exporters import export_files
-from convmd.exporters.json_exporter import _parse_frontmatter
 
 
 def test_parse_frontmatter():
     text = '---\ntitle: "Hello"\ntags: [a, b]\n---\n\nbody\n'
-    fm, body = _parse_frontmatter(text)
+    fm, body = parse_frontmatter(text)
     assert fm["title"] == "Hello"
     assert fm["tags"] == ["a", "b"]
     assert body.strip() == "body"
@@ -17,7 +17,7 @@ def test_parse_frontmatter_multiline_tags_and_crlf():
         '---\r\ntitle: "Multi"\r\ncreated_at: "2026-03-01T00:00:00Z"\r\n'
         'tags:\r\n  - "tag1"\r\n  - "tag2"\r\n---\r\n\r\nbody\r\n'
     )
-    fm, body = _parse_frontmatter(text)
+    fm, body = parse_frontmatter(text)
     assert fm["title"] == "Multi"
     assert fm["tags"] == ["tag1", "tag2"]
     assert body.strip() == "body"

@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from convmd.core.http import download_binary, get_json
-from convmd.core.utils import generate_frontmatter, sanitize_filename, unique_output_path
+from convmd.parsers.common import save_markdown
 
 logger = logging.getLogger(__name__)
 
@@ -311,10 +311,6 @@ def convert_edinet(target: str, output_dir: Path, edinet_days: int = 400) -> Pat
     extra = {k: v for k, v in dei.items() if v and k != "filer"}
     extra["doc_id"] = doc_id
     extra["extraction"] = "xbrl"
-    frontmatter = generate_frontmatter(title, source, tags=["edinet", "xbrl"], extra=extra)
-
-    output_dir.mkdir(parents=True, exist_ok=True)
-    path = unique_output_path(output_dir, sanitize_filename(title), source)
-    path.write_text(f"{frontmatter}# {title}\n\n{body}", encoding="utf-8")
-    logger.info(f"Saved to {path}")
-    return path
+    return save_markdown(
+        title, source, ["edinet", "xbrl"], f"# {title}\n\n{body}", output_dir, extra=extra
+    )

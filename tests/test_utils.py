@@ -37,7 +37,7 @@ def test_generate_frontmatter_obsidian_style():
     assert 'created_at: ' in frontmatter # Should exist
 
 
-@patch("convmd.core.download.httpx.Client")
+@patch("convmd.core.http.httpx.Client")
 def test_process_images_encoding(mock_client_class, tmp_path):
     # Mocking httpx.Client
     mock_response = MagicMock()
@@ -61,7 +61,7 @@ def test_process_images_encoding(mock_client_class, tmp_path):
     assert f"![alt](images/{files[0].name})" in new_md
 
 
-@patch("convmd.core.download.httpx.Client")
+@patch("convmd.core.http.httpx.Client")
 def test_process_images_double_encoding(mock_client_class, tmp_path):
     mock_response = MagicMock()
     mock_response.content = b"fake image data"
@@ -86,7 +86,7 @@ def test_process_images_double_encoding(mock_client_class, tmp_path):
     assert f"![alt](images/{files[0].name})" in new_md
 
 
-@patch("convmd.core.download.httpx.Client")
+@patch("convmd.core.http.httpx.Client")
 def test_process_images_same_basename_different_urls_no_collision(mock_client_class, tmp_path):
     mock_client_instance = MagicMock()
     mock_client_instance.__enter__.return_value = mock_client_instance

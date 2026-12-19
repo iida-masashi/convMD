@@ -24,6 +24,8 @@ import shutil
 from pathlib import Path
 from urllib.parse import urlparse
 
+from convmd.core.frontmatter import read_frontmatter_scalar
+
 logger = logging.getLogger(__name__)
 
 _RULES_FILENAME = ".convmd-evidence.yaml"
@@ -132,15 +134,6 @@ def resolve_evidence_dir(
     return None
 
 
-def _frontmatter_title(path: Path) -> str:
-    try:
-        head = path.read_text(encoding="utf-8", errors="ignore")[:2000]
-    except OSError:
-        return ""
-    m = re.search(r'^title:\s*"?(.*?)"?\s*$', head, re.MULTILINE)
-    return m.group(1) if m else ""
-
-
 def route_output_to_evidence(
     produced: Path,
     output_dir: Path,
@@ -161,7 +154,7 @@ def route_output_to_evidence(
             return produced
     except OSError:
         return produced
-    title = _frontmatter_title(produced) if produced.is_file() else produced.name
+    title = (read_frontmatter_scalar(produced, "title", head_chars=2000) or "") if produced.is_file() else produced.name
     dest_dir = resolve_evidence_dir(output_dir, url, title, theme=theme, auto=auto)
     if dest_dir is None:
         return produced

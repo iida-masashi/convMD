@@ -51,8 +51,9 @@ The flow is **CLI → routing → parser → pipeline phases**. Three modules ca
 
 Each parser module exposes a `convert_<site>(url, output_dir, ...) -> Path | None` function that writes one or more `.md` files into `output_dir` and returns the primary path (or `None` for multi-file outputs). Parsers live in `parsers/media/` (publishing platforms, archives, audio) and `parsers/sns/` (social). Standard helpers:
 
-- `core/http.py` — **all** HTTP goes through here (`get_html`, `get_json`, `download_binary`). It centralizes the httpx client, `USER_AGENT`, timeouts, and TLS config. TLS verification is on by default; `CONVMD_INSECURE_SSL=1` disables it. Don't create httpx clients elsewhere (sole exception: `core/parallel_fallback.py`, whose MCP JSON-RPC POSTs are not page fetches).
+- `core/http.py` — **all** HTTP goes through here (`get_html`, `get_json`, `download_binary`). It centralizes the httpx client, `USER_AGENT`, timeouts, and TLS config. TLS verification is on by default; `CONVMD_INSECURE_SSL=1` disables it. Use `get_client` / `get_response` instead of constructing httpx clients elsewhere (exceptions: `core/parallel_fallback.py`, whose MCP JSON-RPC POSTs are not page fetches, and `integrations/obsidian_rest.py`, which needs `verify=False` for the Local REST API's self-signed cert).
 - `core/utils.py` — `generate_frontmatter(title, url, tags=...)` and `sanitize_filename(...)`. Use these for consistent YAML frontmatter and safe filenames.
+- `parsers/common.py` — `save_markdown(title, url, tags, body, output_dir, ...)` writes frontmatter + body via `unique_output_path`; prefer it for new parsers. `core/frontmatter.py` — `parse_frontmatter` / `read_frontmatter_scalar` are the only frontmatter readers (don't add regexes).
 - `core/download.py` — `process_images(body, base_url, output_dir)` for inlined image handling.
 
 ### EDINET (`parsers/media/edinet.py`)

@@ -9,6 +9,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from convmd.core.frontmatter import read_frontmatter_scalar
+
 
 def _yaml_format(value: Any, indent: int = 0) -> str:
     """Helper to format values as basic YAML without external libraries."""
@@ -124,23 +126,9 @@ def sanitize_filename(title: str, max_bytes: int = 200) -> str:
     return safe_title if safe_title else "Untitled"
 
 
-_SOURCE_LINE = re.compile(r'^source:\s*"?(.*?)"?\s*$', re.MULTILINE)
 _OUTPUT_PATH_LOCK = threading.Lock()
 _RESERVED_PATHS: dict[Path, str] = {}
 _RESERVED_SUBDIRS: dict[Path, str] = {}
-
-
-def _frontmatter_source(path: Path) -> str | None:
-    """Return the ``source:`` value from a Markdown file's frontmatter, or None."""
-    try:
-        head = path.read_text(encoding="utf-8", errors="ignore")[:4000]
-    except OSError:
-        return None
-    if not head.startswith("---"):
-        return None
-    end = head.find("\n---", 3)
-    m = _SOURCE_LINE.search(head[: end if end != -1 else len(head)])
-    return m.group(1) if m else None
 
 
 def unique_output_path(output_dir: Path, safe_title: str, source_url: str) -> Path:
@@ -158,7 +146,7 @@ def unique_output_path(output_dir: Path, safe_title: str, source_url: str) -> Pa
         while True:
             resolved = candidate.resolve()
             if candidate.exists():
-                if _frontmatter_source(candidate) == source_url:
+                if read_frontmatter_scalar(candidate, "source") == source_url:
                     break
             elif resolved in _RESERVED_PATHS:
                 if _RESERVED_PATHS[resolved] == source_url:
@@ -175,10 +163,10 @@ def _subdir_source(subdir: Path) -> str | None:
     """Return the ``source:`` of a per-item directory's Markdown file, or None."""
     md_inside = subdir / f"{subdir.name}.md"
     if md_inside.exists():
-        return _frontmatter_source(md_inside)
+        return read_frontmatter_scalar(md_inside, "source")
     md_sibling = subdir.parent / f"{subdir.name}.md"
     if md_sibling.exists():
-        return _frontmatter_source(md_sibling)
+        return read_frontmatter_scalar(md_sibling, "source")
     return None
 
 

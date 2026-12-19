@@ -1,7 +1,7 @@
 """Legacy facade for HTML fetching and image downloading.
 
 The actual centralized helpers now live in ``convmd.core.http``. This module
-remains so existing imports (and unit tests patching ``convmd.core.download.httpx.Client``)
+remains so existing imports (and unit tests patching ``convmd.core.http.httpx.Client``)
 continue to work without churn.
 """
 
@@ -15,14 +15,12 @@ import urllib.parse
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
-import httpx
-
 from convmd.constants import DOWNLOAD_TIMEOUT, USER_AGENT
 from convmd.core.http import (
     _default_headers,
     _request_with_retry,
-    _verify_default,
     _with_sec_user_agent,
+    get_client,
     redact,
 )
 
@@ -109,11 +107,7 @@ def _download_single_image(img_url: str, safe_img_url: str, local_img_path: Path
 
     def _attempt() -> None:
         headers = _default_headers(_with_sec_user_agent(safe_img_url, {"User-Agent": USER_AGENT}))
-        with httpx.Client(
-            follow_redirects=True,
-            timeout=DOWNLOAD_TIMEOUT,
-            verify=_verify_default(),
-        ) as client:
+        with get_client(timeout=DOWNLOAD_TIMEOUT) as client:
             response = client.get(safe_img_url, headers=headers)
             response.raise_for_status()
             local_img_path.write_bytes(response.content)
