@@ -527,6 +527,87 @@ def _result_is_mojibake(path: Path) -> bool:
         return False
 
 
+def _ai_or_pdf_fallback(
+    target_url: str, output_dir: Path, cfg: RunConfig, *, log_msg: str | None = None
+) -> Path | None:
+    """Fetch HTML and run LLM extraction; if no HTML, convert a detected PDF body."""
+    from convmd.core.http import get_html, pop_detected_pdf
+    from convmd.core.llm_extractor import extract_with_llm
+
+    html = get_html(target_url, render_js=getattr(cfg, "render_js", False))
+    if html:
+        if log_msg:
+            logger.info(log_msg)
+        return extract_with_llm(
+            html, output_dir, url=target_url, schema=getattr(cfg, "schema", None)
+        )
+    pdf_bytes = pop_detected_pdf(target_url)
+    if pdf_bytes is not None:
+        return _convert_detected_pdf_bytes(pdf_bytes, target_url, output_dir, cfg)
+    return None
+
+
+def _remove_stub(path: Path | None) -> None:
+    """Best-effort removal of a discarded handler output file."""
+    if path and path.is_file():
+        try:
+            path.unlink()
+        except OSError:
+            pass
+
+
+def _record_extraction_failure(target_url: str, mojibake: bool) -> None:
+    from convmd.core import failures
+
+    if mojibake:
+        failures.record_failure(target_url, failures.MOJIBAKE, "extracted body")
+    elif failures.get_failure(target_url) is None:
+        failures.record_failure(target_url, failures.EMPTY_EXTRACTION, "empty or too small")
+
+
+def _recover_unusable_result(
+    target_url: str,
+    output_dir: Path,
+    cfg: RunConfig,
+    parsed: ParseResult,
+    res_path: Path | None,
+    *,
+    mojibake: bool,
+    too_small: bool,
+    can_ai_fallback: bool,
+) -> Path | None:
+    """Fallback chain for an empty/too-small/mojibake result: Parallel, then AI."""
+    _record_extraction_failure(target_url, mojibake)
+    parallel_path = _try_parallel_fallback(target_url, output_dir, cfg, parsed)
+    if parallel_path is not None:
+        if res_path != parallel_path:
+            _remove_stub(res_path)
+        return parallel_path
+    if can_ai_fallback and (not res_path or too_small):
+        _remove_stub(res_path)
+        logger.info(f"Extraction result for {target_url} was empty or too small. Trying AI...")
+        # The stub is gone, so never hand back its (now dangling) path.
+        return _ai_or_pdf_fallback(target_url, output_dir, cfg)
+    return res_path
+
+
+def _recover_handler_exception(
+    target_url: str, output_dir: Path, cfg: RunConfig, parsed: ParseResult, can_ai_fallback: bool
+) -> Path | None:
+    """Fallback chain when a route handler raised: Parallel, then AI."""
+    parallel_path = _try_parallel_fallback(target_url, output_dir, cfg, parsed)
+    if parallel_path is not None:
+        return parallel_path
+    if not can_ai_fallback:
+        return None
+    return _ai_or_pdf_fallback(
+        target_url,
+        output_dir,
+        cfg,
+        log_msg=f"Retrying {target_url} with AI autonomous extraction...",
+    )
+
+
 def dispatch_url(target_url: str, output_dir: Path, cfg: RunConfig | None = None) -> Path | None:
     """Dispatch a URL to the first matching parser."""
     if cfg is None:
@@ -538,91 +619,37 @@ def dispatch_url(target_url: str, output_dir: Path, cfg: RunConfig | None = None
     # Force AI extract if requested — but skip for binary office/PDF URLs, EDINET,
     # IIIF archives, and multi-file targets where get_html + extract_with_llm is invalid.
     if cfg.ai_extract and can_ai_fallback:
-        from convmd.core.http import get_html, pop_detected_pdf
-        from convmd.core.llm_extractor import extract_with_llm
-
-        html = get_html(target_url, render_js=getattr(cfg, "render_js", False))
-        if html:
-            return extract_with_llm(html, output_dir, url=target_url, schema=cfg.schema)
-        pdf_bytes = pop_detected_pdf(target_url)
-        if pdf_bytes is not None:
-            return _convert_detected_pdf_bytes(pdf_bytes, target_url, output_dir, cfg)
-        return None
+        return _ai_or_pdf_fallback(target_url, output_dir, cfg)
 
     for predicate, handler in _routes():
-        if predicate(parsed):
+        if not predicate(parsed):
+            continue
+        try:
+            res_path = handler(target_url, parsed, output_dir, cfg)
+        except Exception:
+            logger.exception(f"Handler failed for {target_url}")
+            return _recover_handler_exception(target_url, output_dir, cfg, parsed, can_ai_fallback)
+
+        exists = bool(res_path and res_path.exists())
+        too_small = exists and _is_too_small(res_path)  # type: ignore[arg-type]
+        mojibake = exists and _result_is_mojibake(res_path)  # type: ignore[arg-type]
+        if not res_path or too_small or mojibake:
             try:
-                res_path = handler(target_url, parsed, output_dir, cfg)
-
-                # Fallback chain when the primary route produced nothing usable:
-                # Parallel web_fetch first (no API key, recovers 403/mojibake),
-                # then AI extraction on single-article HTML routes.
-                too_small = bool(
-                    res_path and res_path.exists() and _is_too_small(res_path)
+                return _recover_unusable_result(
+                    target_url,
+                    output_dir,
+                    cfg,
+                    parsed,
+                    res_path,
+                    mojibake=mojibake,
+                    too_small=too_small,
+                    can_ai_fallback=can_ai_fallback,
                 )
-                mojibake = bool(res_path and res_path.exists() and _result_is_mojibake(res_path))
-                if not res_path or too_small or mojibake:
-                    from convmd.core import failures
-
-                    if mojibake:
-                        failures.record_failure(target_url, failures.MOJIBAKE, "extracted body")
-                    elif too_small or not res_path:
-                        if failures.get_failure(target_url) is None:
-                            failures.record_failure(
-                                target_url, failures.EMPTY_EXTRACTION, "empty or too small"
-                            )
-                    parallel_path = _try_parallel_fallback(target_url, output_dir, cfg, parsed)
-                    if parallel_path is not None:
-                        if (
-                            res_path
-                            and res_path.is_file()
-                            and res_path.exists()
-                            and res_path != parallel_path
-                        ):
-                            try:
-                                res_path.unlink()
-                            except OSError:
-                                pass
-                        return parallel_path
-                    if can_ai_fallback and (not res_path or too_small):
-                        if res_path and res_path.is_file() and res_path.exists():
-                            try:
-                                res_path.unlink()
-                            except OSError:
-                                pass
-                        logger.info(
-                            f"Extraction result for {target_url} was empty or too small. Trying AI..."
-                        )
-                        from convmd.core.http import get_html, pop_detected_pdf
-                        from convmd.core.llm_extractor import extract_with_llm
-
-                        html = get_html(target_url, render_js=getattr(cfg, "render_js", False))
-                        if html:
-                            return extract_with_llm(html, output_dir, url=target_url, schema=getattr(cfg, "schema", None))
-                        pdf_bytes = pop_detected_pdf(target_url)
-                        if pdf_bytes is not None:
-                            return _convert_detected_pdf_bytes(pdf_bytes, target_url, output_dir, cfg)
-
-                return res_path
-
             except Exception:
                 logger.exception(f"Handler failed for {target_url}")
-                parallel_path = _try_parallel_fallback(target_url, output_dir, cfg, parsed)
-                if parallel_path is not None:
-                    return parallel_path
-                if not can_ai_fallback:
-                    return None
-                # Fallback to AI extraction on failure
-                from convmd.core.http import get_html, pop_detected_pdf
-                from convmd.core.llm_extractor import extract_with_llm
-
-                html = get_html(target_url, render_js=getattr(cfg, "render_js", False))
-                if html:
-                    logger.info(f"Retrying {target_url} with AI autonomous extraction...")
-                    return extract_with_llm(html, output_dir, url=target_url, schema=getattr(cfg, "schema", None))
-                pdf_bytes = pop_detected_pdf(target_url)
-                if pdf_bytes is not None:
-                    return _convert_detected_pdf_bytes(pdf_bytes, target_url, output_dir, cfg)
-            return None
+                return _recover_handler_exception(
+                    target_url, output_dir, cfg, parsed, can_ai_fallback
+                )
+        return res_path
     logger.error(f"No route matched for {target_url}")
     return None

@@ -3,6 +3,8 @@
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 from convmd import pipeline
 from convmd.cli_args import RunConfig
 
@@ -432,3 +434,99 @@ def test_run_pipeline_daemon_stops_on_interrupt(_mock_sleep, mock_run_once, tmp_
     cfg = RunConfig(target="x", output_dir=tmp_path, interval=5)
     pipeline.run_pipeline(cfg)
     assert mock_run_once.call_count == 1
+
+
+# --- extract_phase: target dispatch characterization ---
+
+def _dir_with_files(tmp_path):
+    indir = tmp_path / "in"
+    (indir / ".hidden").mkdir(parents=True)
+    (indir / "sub").mkdir()
+    for rel in ("a.pdf", "sub/b.pdf", ".hidden/c.pdf", ".dot.pdf"):
+        (indir / rel).write_bytes(b"x")
+    outdir = tmp_path / "out"
+    outdir.mkdir()
+    return indir, outdir
+
+
+@pytest.mark.parametrize("workers", [1, 4])
+def test_extract_phase_directory_skips_hidden_and_collects_results(tmp_path, workers):
+    indir, outdir = _dir_with_files(tmp_path)
+    cfg = _cfg(indir, outdir, workers=workers)
+    seen: list[str] = []
+
+    def fake(target, path, output_dir, cfg_):
+        seen.append(path.name)
+        out = output_dir / f"{path.stem}.md"
+        out.write_text("body", encoding="utf-8")
+        return out
+
+    with patch("convmd.pipeline.process_target", side_effect=fake):
+        files = pipeline.extract_phase(cfg, start_time=0)
+    assert sorted(seen) == ["a.pdf", "b.pdf"]
+    assert sorted(p.name for p in files) == ["a.md", "b.md"]
+
+
+@pytest.mark.parametrize("workers", [1, 4])
+def test_extract_phase_crawl_processes_every_url(tmp_path, workers):
+    outdir = tmp_path / "out"
+    outdir.mkdir()
+    cfg = _cfg("https://example.com", outdir, depth=1, workers=workers)
+    calls: list[str] = []
+
+    def fake(target, path, output_dir, cfg_):
+        calls.append(target)
+        return None
+
+    with (
+        patch("convmd.core.crawler.crawl_urls", return_value=["https://x/", "https://y/"]),
+        patch("convmd.pipeline.process_target", side_effect=fake),
+    ):
+        pipeline.extract_phase(cfg, start_time=0)
+    assert sorted(calls) == ["https://x/", "https://y/"]
+
+
+def test_extract_phase_single_local_file_ignores_depth(tmp_path):
+    outdir = tmp_path / "out"
+    outdir.mkdir()
+    src = tmp_path / "doc.pdf"
+    src.write_bytes(b"x")
+    cfg = _cfg(str(src), outdir, depth=3)
+    out = outdir / "doc.md"
+    out.write_text("body", encoding="utf-8")
+    with (
+        patch("convmd.core.crawler.crawl_urls") as m_crawl,
+        patch("convmd.pipeline.process_target", return_value=out) as m_proc,
+    ):
+        files = pipeline.extract_phase(cfg, start_time=0)
+    m_crawl.assert_not_called()
+    m_proc.assert_called_once()
+    assert files == [out]
+
+
+def test_extract_phase_retry_failed_wins_over_input_file(tmp_path):
+    outdir = tmp_path / "out"
+    outdir.mkdir()
+    input_file = tmp_path / "urls.txt"
+    input_file.write_text("https://from-input.example/\n", encoding="utf-8")
+    cfg = _cfg("x", outdir, input_file=input_file, retry_failed=True)
+    with (
+        patch("convmd.core.batch.read_failed_targets", return_value=["https://retry.example/"]),
+        patch("convmd.pipeline._process_batch", return_value=([], [])) as m_batch,
+    ):
+        pipeline.extract_phase(cfg, start_time=0)
+    assert m_batch.call_args.args[0] == ["https://retry.example/"]
+
+
+def test_extract_phase_rescan_ignores_files_older_than_start_time(tmp_path):
+    outdir = tmp_path / "out"
+    outdir.mkdir()
+    old = outdir / "old.md"
+    old.write_text("o", encoding="utf-8")
+    import os
+
+    os.utime(old, (1, 1))
+    cfg = _cfg("https://example.com", outdir)
+    with patch("convmd.pipeline.process_target", return_value=None):
+        files = pipeline.extract_phase(cfg, start_time=1000)
+    assert files == []
