@@ -193,6 +193,167 @@ _EXTRAS_BY_SUFFIX = {
 }
 
 
+def _select_pdf_pages(
+    file_path: Path, pages: str | None
+) -> tuple[Path, str | None, tempfile.TemporaryDirectory | None] | None:
+    """Resolve the conversion source for ``pages``.
+
+    Returns ``(src_path, effective_pages, temp_dir)``, or None if the page subset
+    could not be written (the temp dir is already cleaned up in that case).
+    """
+    src_path = file_path
+    pages_dir: tempfile.TemporaryDirectory | None = None
+    if pages:
+        if file_path.suffix.lower() != ".pdf":
+            logger.warning(f"--pages applies to PDF only; ignoring it for {file_path.name}")
+            pages = None
+        else:
+            from convmd.parsers.pdf_pages import write_page_subset
+
+            pages_dir = tempfile.TemporaryDirectory()
+            try:
+                src_path = write_page_subset(file_path, pages, Path(pages_dir.name))
+            except Exception as e:
+                logger.error(f"Cannot select pages {pages!r} from {file_path.name}: {e}")
+                pages_dir.cleanup()
+                return None
+    return src_path, pages, pages_dir
+
+
+def _gemini_pdf_fallback(file_path: Path, src_path: Path, workers: int) -> str | None:
+    """Gemini multimodal PDF transcription; None when unconfigured or blank."""
+    from convmd.core import gemini
+
+    if not gemini.is_configured():
+        return None
+    logger.info(f"Falling back to Gemini multimodal PDF transcription for {file_path.name}...")
+    ocr_text = (
+        gemini.transcribe_pdf(src_path, max_workers=workers)
+        if workers != 4
+        else gemini.transcribe_pdf(src_path)
+    )
+    if ocr_text.strip():
+        return ocr_text
+    return None
+
+
+def _extract_markdown(
+    file_path: Path,
+    src_path: Path,
+    *,
+    pdf_engine: str,
+    ocr: bool,
+    ai_extract: bool,
+    workers: int,
+) -> tuple[str | None, bool]:
+    """Engines first, then (PDF + ocr/ai_extract) Gemini. Returns ``(text, used_pdf_ocr)``."""
+    md_content = (
+        _convert_to_markdown_text(src_path, pdf_engine)
+        if pdf_engine != "auto"
+        else _convert_to_markdown_text(src_path)
+    )
+    if md_content is None and file_path.suffix.lower() == ".pdf" and (ocr or ai_extract):
+        ocr_text = _gemini_pdf_fallback(file_path, src_path, workers)
+        if ocr_text is not None:
+            return ocr_text, True
+    return md_content, False
+
+
+def _append_extras(md_content: str, file_path: Path) -> str:
+    """Append shapes/charts/comments extras for the file's suffix, if any."""
+    extras = _EXTRAS_BY_SUFFIX.get(file_path.suffix.lower())
+    if extras is not None:
+        shapes_md = extras(file_path)
+        if shapes_md:
+            return f"{md_content.rstrip()}\n\n{shapes_md}\n"
+    return md_content
+
+
+def _warn_ocr_structured(extracted_path: Path) -> None:
+    """Insert the verification warning after the frontmatter of an AI-structured OCR note."""
+    # Source was AI OCR output, not a raw text layer; warn explicitly.
+    text = extracted_path.read_text(encoding="utf-8")
+    warning = (
+        "> [!warning] 要検証（スキャンPDF OCR経由のAI構造化）\n"
+        "> 原典PDFにテキスト層が存在しないため、AI OCR出力をもとに構造化しています。"
+        "数値の自動照合対象もOCR結果であるため、引用前に必ず原典PDFの紙面を確認してください。\n\n"
+    )
+    end_fm = text.find("\n---\n", 3)
+    if end_fm != -1:
+        pos = end_fm + len("\n---\n")
+        text = text[:pos] + "\n" + warning + text[pos:].lstrip("\n")
+        extracted_path.write_text(text, encoding="utf-8")
+
+
+def _ai_extract_note(
+    md_content: str,
+    file_path: Path,
+    output_dir: Path,
+    *,
+    source_url: str | None,
+    schema: str | None,
+    used_pdf_ocr: bool,
+) -> Path | None:
+    from convmd.core.llm_extractor import extract_with_llm
+
+    logger.info(f"Applying AI autonomous extraction to {file_path.name} content...")
+    extracted_path = extract_with_llm(
+        md_content,
+        output_dir,
+        url=source_url or str(file_path.resolve()),
+        schema=schema,
+    )
+    if extracted_path and used_pdf_ocr:
+        _warn_ocr_structured(extracted_path)
+    return extracted_path
+
+
+def _write_markdown_output(
+    md_content: str,
+    file_path: Path,
+    output_dir: Path,
+    *,
+    source_url: str | None,
+    pages: str | None,
+    used_pdf_ocr: bool,
+) -> Path:
+    safe_title = sanitize_filename(file_path.stem + (f"_p{pages}" if pages else ""))
+    effective_source = source_url or str(file_path.resolve())
+    if pages:
+        effective_source = f"{effective_source}#pages={pages}"
+    out_path = unique_output_path(output_dir, safe_title, effective_source)
+
+    tags = ["web_clip" if source_url else "local_file", "office"]
+    if used_pdf_ocr:
+        tags.append("ocr")
+        ocr_notice = (
+            "> [!warning] 要検証（AI OCR文字起こし）\n"
+            "> 原典PDFからテキスト抽出ができなかったため、Gemini マルチモーダルOCRにより文字起こししています。"
+            "数値・固有名詞は原典PDFの紙面と照合してください。\n\n"
+        )
+        md_content = ocr_notice + md_content
+    from convmd.core.quality import assess_conversion
+
+    score, flags = assess_conversion(md_content, file_path)
+    extra: dict = {"evidence_type": "ai_mediated"} if used_pdf_ocr else {}
+    if pages:
+        extra["pages"] = pages
+    extra["quality_score"] = score
+    if flags:
+        extra["quality_flags"] = flags
+    frontmatter = generate_frontmatter(
+        title=file_path.name,
+        url=effective_source,
+        tags=tags,
+        extra=extra,
+    )
+
+    out_path.write_text(frontmatter + md_content, encoding="utf-8")
+
+    logger.info(f"Successfully converted {file_path} to {out_path}")
+    return out_path
+
+
 def convert_office_file(
     file_path: Path,
     output_dir: Path,
@@ -224,117 +385,46 @@ def convert_office_file(
         logger.error(f"File not found: {file_path}")
         return None
 
-    src_path = file_path
-    pages_dir: tempfile.TemporaryDirectory | None = None
-    if pages:
-        if file_path.suffix.lower() != ".pdf":
-            logger.warning(f"--pages applies to PDF only; ignoring it for {file_path.name}")
-            pages = None
-        else:
-            from convmd.parsers.pdf_pages import write_page_subset
-
-            pages_dir = tempfile.TemporaryDirectory()
-            try:
-                src_path = write_page_subset(file_path, pages, Path(pages_dir.name))
-            except Exception as e:
-                logger.error(f"Cannot select pages {pages!r} from {file_path.name}: {e}")
-                pages_dir.cleanup()
-                return None
+    selection = _select_pdf_pages(file_path, pages)
+    if selection is None:
+        return None
+    src_path, pages, pages_dir = selection
 
     try:
-        md_content = (
-            _convert_to_markdown_text(src_path, pdf_engine)
-            if pdf_engine != "auto"
-            else _convert_to_markdown_text(src_path)
+        md_content, used_pdf_ocr = _extract_markdown(
+            file_path,
+            src_path,
+            pdf_engine=pdf_engine,
+            ocr=ocr,
+            ai_extract=ai_extract,
+            workers=workers,
         )
-        used_pdf_ocr = False
-        if md_content is None and file_path.suffix.lower() == ".pdf" and (ocr or ai_extract):
-            from convmd.core import gemini
-
-            if gemini.is_configured():
-                logger.info(
-                    f"Falling back to Gemini multimodal PDF transcription for {file_path.name}..."
-                )
-                ocr_text = (
-                    gemini.transcribe_pdf(src_path, max_workers=workers)
-                    if workers != 4
-                    else gemini.transcribe_pdf(src_path)
-                )
-                if ocr_text.strip():
-                    md_content = ocr_text
-                    used_pdf_ocr = True
 
         if md_content is None:
             # _convert_to_markdown_text already logged the reason (garbled output
             # from every available engine, likely a broken embedded-font ToUnicode map).
             return None
 
-        extras = _EXTRAS_BY_SUFFIX.get(file_path.suffix.lower())
-        if extras is not None:
-            shapes_md = extras(file_path)
-            if shapes_md:
-                md_content = f"{md_content.rstrip()}\n\n{shapes_md}\n"
+        md_content = _append_extras(md_content, file_path)
 
         if ai_extract and (not used_pdf_ocr or schema is not None):
-            from convmd.core.llm_extractor import extract_with_llm
-
-            logger.info(f"Applying AI autonomous extraction to {file_path.name} content...")
-            extracted_path = extract_with_llm(
+            return _ai_extract_note(
                 md_content,
+                file_path,
                 output_dir,
-                url=source_url or str(file_path.resolve()),
+                source_url=source_url,
                 schema=schema,
+                used_pdf_ocr=used_pdf_ocr,
             )
-            if extracted_path and used_pdf_ocr:
-                # Source was AI OCR output, not a raw text layer; warn explicitly.
-                text = extracted_path.read_text(encoding="utf-8")
-                warning = (
-                    "> [!warning] 要検証（スキャンPDF OCR経由のAI構造化）\n"
-                    "> 原典PDFにテキスト層が存在しないため、AI OCR出力をもとに構造化しています。"
-                    "数値の自動照合対象もOCR結果であるため、引用前に必ず原典PDFの紙面を確認してください。\n\n"
-                )
-                end_fm = text.find("\n---\n", 3)
-                if end_fm != -1:
-                    pos = end_fm + len("\n---\n")
-                    text = text[:pos] + "\n" + warning + text[pos:].lstrip("\n")
-                    extracted_path.write_text(text, encoding="utf-8")
-            return extracted_path
 
-        safe_title = sanitize_filename(file_path.stem + (f"_p{pages}" if pages else ""))
-        effective_source = source_url or str(file_path.resolve())
-        if pages:
-            effective_source = f"{effective_source}#pages={pages}"
-        out_path = unique_output_path(output_dir, safe_title, effective_source)
-
-        tags = ["web_clip" if source_url else "local_file", "office"]
-        if used_pdf_ocr:
-            tags.append("ocr")
-            ocr_notice = (
-                "> [!warning] 要検証（AI OCR文字起こし）\n"
-                "> 原典PDFからテキスト抽出ができなかったため、Gemini マルチモーダルOCRにより文字起こししています。"
-                "数値・固有名詞は原典PDFの紙面と照合してください。\n\n"
-            )
-            md_content = ocr_notice + md_content
-        from convmd.core.quality import assess_conversion
-
-        score, flags = assess_conversion(md_content, file_path)
-        extra: dict = {"evidence_type": "ai_mediated"} if used_pdf_ocr else {}
-        if pages:
-            extra["pages"] = pages
-        extra["quality_score"] = score
-        if flags:
-            extra["quality_flags"] = flags
-        frontmatter = generate_frontmatter(
-            title=file_path.name,
-            url=effective_source,
-            tags=tags,
-            extra=extra,
+        return _write_markdown_output(
+            md_content,
+            file_path,
+            output_dir,
+            source_url=source_url,
+            pages=pages,
+            used_pdf_ocr=used_pdf_ocr,
         )
-
-        out_path.write_text(frontmatter + md_content, encoding="utf-8")
-
-        logger.info(f"Successfully converted {file_path} to {out_path}")
-        return out_path
     except Exception as e:
         logger.error(f"Failed to convert {file_path}: {e}")
         return None
