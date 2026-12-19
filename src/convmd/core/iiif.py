@@ -7,11 +7,9 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-import httpx
-
 from convmd.constants import DEFAULT_TIMEOUT, DOWNLOAD_TIMEOUT, USER_AGENT
 from convmd.core import gemini
-from convmd.core.http import _request_with_retry, get_client
+from convmd.core.http import _request_with_retry, get_client, get_response
 from convmd.core.ocr import transcribe_image_with_gemini
 
 logger = logging.getLogger(__name__)
@@ -43,15 +41,9 @@ def process_iiif_manifest(
     translation), it is appended as a second blockquote after the OCR result.
     """
     try:
-        if hasattr(httpx.get, "_mock_name"):
-            res = httpx.get(manifest_url, timeout=DEFAULT_TIMEOUT)
-            res.raise_for_status()
-            manifest_data = res.json()
-        else:
-            with get_client(timeout=DEFAULT_TIMEOUT) as client:
-                res = _request_with_retry(lambda: client.get(manifest_url), url=manifest_url)
-                res.raise_for_status()
-                manifest_data = res.json()
+        res = get_response(manifest_url, timeout=DEFAULT_TIMEOUT)
+        res.raise_for_status()
+        manifest_data = res.json()
     except Exception as e:
         logger.warning(f"Failed to process IIIF manifest from {manifest_url}: {e}")
         return ""

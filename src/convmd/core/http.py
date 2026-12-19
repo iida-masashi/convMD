@@ -117,6 +117,16 @@ def get_client(
     )
 
 
+def get_response(url: str, *, timeout: float = DEFAULT_TIMEOUT) -> httpx.Response:
+    """GET ``url`` with the shared retry policy and return the response unchecked.
+
+    Callers decide what to do with the status (e.g. ``raise_for_status()`` or a
+    special case for 404).
+    """
+    with get_client(timeout=timeout) as client:
+        return _request_with_retry(lambda: client.get(url), url=url)
+
+
 def _default_headers(extra: Mapping[str, str] | None = None) -> dict[str, str]:
     headers = {"User-Agent": USER_AGENT}
     if extra:

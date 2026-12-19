@@ -5,10 +5,8 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-import httpx
-
 from convmd.constants import DEFAULT_TIMEOUT
-from convmd.core.http import _request_with_retry, get_client
+from convmd.core.http import get_response
 from convmd.core.iiif import process_iiif_manifest
 from convmd.core.utils import (
     generate_frontmatter,
@@ -62,15 +60,9 @@ def convert_kokusho(
     manifest_api = f"https://kokusho.nijl.ac.jp/biblio/{biblio_id}/manifest"
 
     try:
-        if hasattr(httpx.get, "_mock_name"):
-            res = httpx.get(detail_api, timeout=DEFAULT_TIMEOUT)
-            res.raise_for_status()
-            detail_data = res.json()
-        else:
-            with get_client(timeout=DEFAULT_TIMEOUT) as client:
-                res = _request_with_retry(lambda: client.get(detail_api), url=detail_api)
-                res.raise_for_status()
-                detail_data = res.json()
+        res = get_response(detail_api, timeout=DEFAULT_TIMEOUT)
+        res.raise_for_status()
+        detail_data = res.json()
     except Exception as e:
         logger.error(f"Failed to fetch detail data: {e}")
         return None

@@ -229,7 +229,7 @@ def _client(content=b"IMG", status_error=None):
 
 def test_download_single_image_writes_file(tmp_path):
     dest = tmp_path / "i.png"
-    with patch("convmd.core.download.httpx.Client", return_value=_client(b"BYTES")):
+    with patch("convmd.core.http.httpx.Client", return_value=_client(b"BYTES")):
         assert download._download_single_image("https://e/i.png", "https://e/i.png", dest)
     assert dest.read_bytes() == b"BYTES"
 
@@ -237,7 +237,7 @@ def test_download_single_image_writes_file(tmp_path):
 def test_download_single_image_existing_file_short_circuits(tmp_path):
     dest = tmp_path / "i.png"
     dest.write_bytes(b"old")
-    with patch("convmd.core.download.httpx.Client") as m:
+    with patch("convmd.core.http.httpx.Client") as m:
         assert download._download_single_image("u", "u", dest)
     m.assert_not_called()
 

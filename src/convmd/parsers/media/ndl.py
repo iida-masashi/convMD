@@ -7,10 +7,8 @@ import re
 from pathlib import Path
 from typing import Any
 
-import httpx
-
 from convmd.constants import DEFAULT_TIMEOUT
-from convmd.core.http import _request_with_retry, get_client
+from convmd.core.http import get_response
 from convmd.core.iiif import process_iiif_manifest
 from convmd.core.utils import (
     generate_frontmatter,
@@ -58,11 +56,7 @@ def convert_ndl(
     manifest_api = f"https://dl.ndl.go.jp/api/iiif/{pid}/manifest.json"
 
     try:
-        if hasattr(httpx.get, "_mock_name"):
-            res = httpx.get(manifest_api, timeout=DEFAULT_TIMEOUT)
-        else:
-            with get_client(timeout=DEFAULT_TIMEOUT) as client:
-                res = _request_with_retry(lambda: client.get(manifest_api), url=manifest_api)
+        res = get_response(manifest_api, timeout=DEFAULT_TIMEOUT)
         if res.status_code == 404:
             logger.error(f"IIIF Manifest not found for PID {pid}. This item might not be public or does not support IIIF.")
             return None

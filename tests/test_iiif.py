@@ -3,7 +3,7 @@ from unittest.mock import MagicMock, patch
 from convmd.core.iiif import process_iiif_manifest
 
 
-@patch("convmd.core.iiif.httpx.get")
+@patch("convmd.core.iiif.get_response")
 @patch("convmd.core.iiif.download_image")
 @patch("convmd.core.iiif.transcribe_image_with_gemini")
 @patch.dict("os.environ", {"GEMINI_API_KEY": "fake_key"})
@@ -38,7 +38,7 @@ def test_process_iiif_manifest_success(mock_transcribe, mock_download, mock_get,
     mock_transcribe.assert_called_once()
 
 
-@patch("convmd.core.iiif.httpx.get")
+@patch("convmd.core.iiif.get_response")
 @patch("convmd.core.iiif.download_image")
 @patch("convmd.core.iiif.transcribe_image_with_gemini")
 @patch.dict("os.environ", {"GEMINI_API_KEY": "fake_key"})
@@ -64,7 +64,7 @@ def test_process_iiif_manifest_skips_ocr_when_ocr_prompt_is_none(
     mock_transcribe.assert_not_called()
 
 
-@patch("convmd.core.iiif.httpx.get")
+@patch("convmd.core.iiif.get_response")
 def test_process_iiif_manifest_http_error(mock_get, tmp_path):
     # Setup mock HTTP exception
     mock_get.side_effect = Exception("Network Error")
@@ -77,7 +77,7 @@ def test_process_iiif_manifest_http_error(mock_get, tmp_path):
     assert markdown_result == ""
 
 
-@patch("convmd.core.iiif.httpx.get")
+@patch("convmd.core.iiif.get_response")
 @patch("convmd.core.iiif.download_image")
 @patch("convmd.core.iiif.transcribe_image_with_gemini")
 @patch.dict("os.environ", {"GEMINI_API_KEY": "fake_key"})

@@ -317,7 +317,7 @@ def ndl_safe_call(url, tmp_path):
 
 
 @patch("convmd.parsers.media.ndl.process_iiif_manifest")
-@patch("convmd.parsers.media.ndl.httpx.get")
+@patch("convmd.parsers.media.ndl.get_response")
 def test_ndl_success(mock_get, mock_iiif, tmp_path):
     resp = MagicMock(status_code=200)
     resp.json.return_value = {
@@ -343,7 +343,7 @@ def test_ndl_success(mock_get, mock_iiif, tmp_path):
     assert "1900" in text
 
 
-@patch("convmd.parsers.media.ndl.httpx.get")
+@patch("convmd.parsers.media.ndl.get_response")
 def test_ndl_manifest_404(mock_get, tmp_path):
     resp = MagicMock(status_code=404)
     mock_get.return_value = resp

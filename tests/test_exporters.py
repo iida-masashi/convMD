@@ -1,7 +1,7 @@
 import json
 
-from convmd.exporters import export_files
 from convmd.core.frontmatter import parse_frontmatter
+from convmd.exporters import export_files
 
 
 def test_parse_frontmatter():

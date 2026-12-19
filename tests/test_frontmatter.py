@@ -50,3 +50,19 @@ def test_unique_output_path_still_keys_off_frontmatter_source(tmp_path):
     first.write_text(generate_frontmatter("T", "https://a.com") + "x", encoding="utf-8")
     assert unique_output_path(tmp_path, "T", "https://a.com") == first
     assert unique_output_path(tmp_path, "T", "https://b.com") != first
+
+
+def test_get_response_uses_shared_client_and_returns_response_unchecked():
+    from unittest.mock import MagicMock, patch
+
+    from convmd.core.http import get_response
+
+    resp = MagicMock(status_code=404)
+    client = MagicMock()
+    client.get.return_value = resp
+    with patch("convmd.core.http.httpx.Client") as m:
+        m.return_value.__enter__.return_value = client
+        assert get_response("https://e.com/x", timeout=5.0) is resp
+    assert m.call_args.kwargs["timeout"] == 5.0
+    assert m.call_args.kwargs["follow_redirects"] is True
+    client.get.assert_called_once_with("https://e.com/x")
