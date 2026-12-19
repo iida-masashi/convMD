@@ -21,6 +21,8 @@ uv run pytest                        # full test suite (requires --all-extras: s
 uv run pytest tests/test_routing.py  # one file
 uv run pytest tests/test_routing.py::test_name   # one test
 uv run pytest -k "kokusho"           # by keyword
+uv run pytest -m live              # live smoke tests against real services (excluded from the default run;
+                                     # key-dependent ones skip themselves: GEMINI_API_KEY/GOOGLE_API_KEY, EDINET_API_KEY, FIRECRAWL_API_KEY)
 
 uv run ruff check .                  # lint
 uv run ruff format .                 # format (line-length 100)
