@@ -199,37 +199,58 @@ def _year_rank(year: str) -> int:
     return 9
 
 
-def render_markdown(rows: list[dict[str, str]]) -> tuple[dict[str, str], str]:
-    """Return (DEI metadata, Markdown body) for the CSV rows.
+_TableKey = tuple[str, str, str]
+_RowKey = tuple[str, str]
 
-    Tables are split by section, by 連結・個別 (heading shown only when a section has more
-    than one), and by 期間/時点 so that flow items (PL/CF) and balances (BS) don't share
-    mostly-empty columns.
-    """
+_NOTE_BANNER = (
+    "> [!NOTE] EDINET XBRL（CSV）の値をそのまま転記（単位は「単位」列）。"
+    "テキストブロック・セグメント別の値は省略。\n"
+)
+
+
+def _dei_metadata(rows: list[dict[str, str]]) -> dict[str, str]:
     by_element = {r[COL_ELEMENT]: r[COL_VALUE] for r in rows if r[COL_ELEMENT].startswith("jpdei")}
     dei = {k: by_element.get(element, "") for k, element in _DEI.items()}
     dei["title"] = next((r[COL_VALUE] for r in rows if r[COL_ELEMENT] == _COVER_TITLE), "")
+    return dei
 
+
+def _is_rendered_row(r: dict[str, str], element: str, value: str) -> bool:
+    """Whole-company, non-text rows only (DEI, TextBlocks, empties, segments are skipped)."""
+    return not (
+        element.startswith("jpdei")
+        or element.endswith("TextBlock")
+        or value in _EMPTY_VALUES
+        or not _PLAIN_CONTEXT_RE.match(r[COL_CONTEXT])
+    )
+
+
+def _scope_of(r: dict[str, str]) -> str:
+    raw_scope = r[COL_SCOPE] or "-"
+    if raw_scope not in ("連結", "個別") and r[COL_CONTEXT].endswith("_NonConsolidatedMember"):
+        raw_scope = "個別"
+    return raw_scope
+
+
+def _collect_tables(
+    rows: list[dict[str, str]],
+) -> tuple[
+    dict[_TableKey, dict[_RowKey, dict[str, str]]],
+    dict[_RowKey, str],
+    dict[_TableKey, list[str]],
+]:
     # (section, scope, period) -> row key -> {year: value}; insertion order follows the filing.
-    tables: dict[tuple[str, str, str], dict[tuple[str, str], dict[str, str]]] = {}
-    labels: dict[tuple[str, str], str] = {}
-    years: dict[tuple[str, str, str], list[str]] = {}
+    tables: dict[_TableKey, dict[_RowKey, dict[str, str]]] = {}
+    labels: dict[_RowKey, str] = {}
+    years: dict[_TableKey, list[str]] = {}
     for r in rows:
         element, value = r[COL_ELEMENT], (r[COL_VALUE] or "").strip()
-        if (
-            element.startswith("jpdei")
-            or element.endswith("TextBlock")
-            or value in _EMPTY_VALUES
-            or not _PLAIN_CONTEXT_RE.match(r[COL_CONTEXT])
-        ):
+        if not _is_rendered_row(r, element, value):
             continue
         section = _section_of(element)
         if section == _OTHER_SECTION and not _NUMERIC_RE.fullmatch(value):
             continue  # cover-page text (address, representative, ...) is not a figure
-        raw_scope = r[COL_SCOPE] or "-"
-        if raw_scope not in ("連結", "個別") and r[COL_CONTEXT].endswith("_NonConsolidatedMember"):
-            raw_scope = "個別"
-        tkey = (section, raw_scope, r.get(COL_PERIOD) or "-")
+        tkey = (section, _scope_of(r), r.get(COL_PERIOD) or "-")
         rkey = (element, r.get(COL_UNIT, ""))
         year = r[COL_YEAR] or "-"
         labels[rkey] = r[COL_LABEL]
@@ -237,11 +258,41 @@ def render_markdown(rows: list[dict[str, str]]) -> tuple[dict[str, str], str]:
         year_list = years.setdefault(tkey, [])
         if year not in year_list:
             year_list.append(year)
+    return tables, labels, years
 
-    out: list[str] = [
-        "> [!NOTE] EDINET XBRL（CSV）の値をそのまま転記（単位は「単位」列）。"
-        "テキストブロック・セグメント別の値は省略。\n"
-    ]
+
+def _render_table(
+    tkey: _TableKey,
+    table: dict[_RowKey, dict[str, str]],
+    year_list: list[str],
+    labels: dict[_RowKey, str],
+    multi_scope: bool,
+) -> list[str]:
+    _, scope, period = tkey
+    cols = sorted(year_list, key=lambda y: (_year_rank(y), year_list.index(y)))
+    out = [f"### {scope} / {period}\n" if multi_scope else f"### {period}\n"]
+    out.append("| 項目名 | " + " | ".join(cols) + " | 単位 |")
+    out.append("|---|" + "---:|" * len(cols) + "---|")
+    for rkey, cells in table.items():
+        vals = [_format_value(cells.get(c, "")) for c in cols]
+        label_cell = _escape_cell(labels[rkey])
+        unit_cell = _escape_cell(rkey[1])
+        out.append(f"| {label_cell} | " + " | ".join(vals) + f" | {unit_cell} |")
+    out.append("")
+    return out
+
+
+def render_markdown(rows: list[dict[str, str]]) -> tuple[dict[str, str], str]:
+    """Return (DEI metadata, Markdown body) for the CSV rows.
+
+    Tables are split by section, by 連結・個別 (heading shown only when a section has more
+    than one), and by 期間/時点 so that flow items (PL/CF) and balances (BS) don't share
+    mostly-empty columns.
+    """
+    dei = _dei_metadata(rows)
+    tables, labels, years = _collect_tables(rows)
+
+    out: list[str] = [_NOTE_BANNER]
     for section in [name for name, _ in _SECTIONS] + [_OTHER_SECTION]:
         keys = [k for k in tables if k[0] == section]
         if not keys:
@@ -249,17 +300,7 @@ def render_markdown(rows: list[dict[str, str]]) -> tuple[dict[str, str], str]:
         out.append(f"## {section}\n")
         multi_scope = len({k[1] for k in keys}) > 1
         for tkey in keys:
-            _, scope, period = tkey
-            cols = sorted(years[tkey], key=lambda y: (_year_rank(y), years[tkey].index(y)))
-            out.append(f"### {scope} / {period}\n" if multi_scope else f"### {period}\n")
-            out.append("| 項目名 | " + " | ".join(cols) + " | 単位 |")
-            out.append("|---|" + "---:|" * len(cols) + "---|")
-            for rkey, cells in tables[tkey].items():
-                vals = [_format_value(cells.get(c, "")) for c in cols]
-                label_cell = _escape_cell(labels[rkey])
-                unit_cell = _escape_cell(rkey[1])
-                out.append(f"| {label_cell} | " + " | ".join(vals) + f" | {unit_cell} |")
-            out.append("")
+            out.extend(_render_table(tkey, tables[tkey], years[tkey], labels, multi_scope))
     return dei, "\n".join(out)
 
 
