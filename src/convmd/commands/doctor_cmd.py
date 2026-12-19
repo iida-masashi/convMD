@@ -23,7 +23,7 @@ _OPTIONAL_EXTRAS = [
     ("faster_whisper", "whisper", "audio transcription"),
     ("playwright", "render", "JavaScript rendering (--render-js)"),
     ("firecrawl", "firecrawl", "Firecrawl rendering fallback (--render-js)"),
-    ("notebooklm_py", "notebooklm", "NotebookLM upload (--notebooklm)"),
+    ("notebooklm", "notebooklm", "NotebookLM upload (--notebooklm)"),
     ("PIL", "image", "image handling"),
     ("yt_dlp", "scripts", "YouTube subtitle scripts"),
     ("mcp", "mcp", "MCP server (convmd mcp)"),

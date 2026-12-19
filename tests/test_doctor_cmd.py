@@ -81,7 +81,7 @@ def test_optional_extras_all_missing(capsys):
     assert "uv sync --extra whisper" in out
     assert "[MISSING] playwright not installed" in out
     assert "uv sync --extra render" in out
-    assert "[MISSING] notebooklm_py not installed" in out
+    assert "[MISSING] notebooklm not installed" in out
     assert "uv sync --extra notebooklm" in out
     assert "[MISSING] PIL not installed" in out
     assert "uv sync --extra image" in out
@@ -101,7 +101,7 @@ def test_optional_extras_all_installed(capsys):
     out = capsys.readouterr().out
     assert "[OK] faster_whisper installed" in out
     assert "[OK] playwright installed" in out
-    assert "[OK] notebooklm_py installed" in out
+    assert "[OK] notebooklm installed" in out
     assert "[OK] PIL installed" in out
     assert "[OK] yt_dlp installed" in out
     assert "[OK] mcp installed" in out
