@@ -9,7 +9,6 @@ requires-python = ">=3.10"
 dependencies = [
     "httpx>=0.28.1",
     "requests>=2.34.2",
-    "readability-lxml>=0.8.4.1",
     "markdownify>=1.2.3",
     "trafilatura>=2.0.0",
     "firecrawl-anydoc>=0.1.9,<0.2",  # 0.2.x renders Japanese-era date cells as Excel serials

@@ -98,10 +98,10 @@ def test_convert_general_website_uses_trafilatura_and_metadata(mock_fetch, tmp_p
 
 @patch("convmd.parsers.general._extract_with_trafilatura", return_value=(None, None, None, None))
 @patch("convmd.parsers.general.fetch_html")
-def test_convert_general_website_falls_back_to_readability(mock_fetch, _mock_traf, tmp_path):
+def test_convert_general_website_falls_back_to_bs4(mock_fetch, _mock_traf, tmp_path):
     from convmd.parsers.general import convert_general_website
 
-    body_text = "Readability fallback body content with enough length to pass check. " * 5
+    body_text = "Fallback body content with enough length to pass check. " * 5
     mock_fetch.return_value = (
         f"<html><head><title>Fallback Page</title></head>"
         f"<body><article><p>{body_text}</p></article></body></html>"
@@ -110,5 +110,5 @@ def test_convert_general_website_falls_back_to_readability(mock_fetch, _mock_tra
     assert out is not None
     text = out.read_text(encoding="utf-8")
     assert 'title: "Fallback Page"' in text
-    assert "Readability fallback body content" in text
+    assert "Fallback body content" in text
 
