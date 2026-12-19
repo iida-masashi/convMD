@@ -152,7 +152,7 @@ class Drawing:
 class Xform:
     """Maps child-space coordinates of nested groups to sheet/slide space."""
 
-    def __init__(self, sx=1.0, sy=1.0, tx=0.0, ty=0.0):
+    def __init__(self, sx: float = 1.0, sy: float = 1.0, tx: float = 0.0, ty: float = 0.0) -> None:
         self.sx, self.sy, self.tx, self.ty = sx, sy, tx, ty
 
     def pt(self, x: float, y: float) -> tuple[float, float]:
@@ -193,7 +193,7 @@ def _add_shape(el: ET.Element, xf: Xform, out: Drawing) -> None:
     sp_pr = child(el, "spPr")
     xfrm = child(sp_pr, "xfrm")
     off, ext = child(xfrm, "off"), child(xfrm, "ext")
-    if off is None or ext is None:
+    if xfrm is None or off is None or ext is None:
         return  # position inherited from a layout/placeholder: not part of a drawn diagram
     ox, oy = _int(off.get("x")), _int(off.get("y"))
     ex, ey = _int(ext.get("cx")), _int(ext.get("cy"))
@@ -241,7 +241,7 @@ def _add_shape(el: ET.Element, xf: Xform, out: Drawing) -> None:
 def _dist_to_rect(p: tuple[float, float], s: Shape) -> float:
     dx = max(s.x - p[0], 0, p[0] - (s.x + s.cx))
     dy = max(s.y - p[1], 0, p[1] - (s.y + s.cy))
-    return (dx * dx + dy * dy) ** 0.5
+    return float((dx * dx + dy * dy) ** 0.5)
 
 
 def _nearest(p: tuple[float, float], shapes: list[Shape]) -> Shape | None:
@@ -293,9 +293,10 @@ def _apply_marks(d: Drawing, keep: list[Shape]) -> int:
     return unplaced
 
 
-def render(d: Drawing) -> tuple[str | None, list[str], int, int]:
-    """Return (mermaid or None, orphan texts, unresolved connectors, unplaced marks)."""
-    nodes = [s for s in d.shapes if s.text or any(s.sid in (c.st, c.end) for c in d.conns)]
+def _resolve_edges(
+    d: Drawing, nodes: list[Shape]
+) -> tuple[list[tuple[Shape, Shape, Conn]], int]:
+    """Resolve each connector to (source, target, conn); return edges and unresolved count."""
     by_id = {s.sid: s for s in d.shapes}
     unresolved = 0
     edges: list[tuple[Shape, Shape, Conn]] = []
@@ -310,10 +311,13 @@ def render(d: Drawing) -> tuple[str | None, list[str], int, int]:
             unresolved += 1
             continue
         edges.append((a, b, c))
+    return edges, unresolved
 
-    if not edges:
-        return None, [s.text for s in nodes if s.text], unresolved, 0
 
+def _attach_edge_labels(
+    d: Drawing, nodes: list[Shape], edges: list[tuple[Shape, Shape, Conn]]
+) -> set[str]:
+    """Turn short, unconnected text boxes near an edge midpoint into edge labels."""
     used: set[str] = set()
     for s in nodes:
         if not (s.is_textbox and s.text and len(s.text) <= LABEL_MAX_CHARS):
@@ -330,27 +334,59 @@ def render(d: Drawing) -> tuple[str | None, list[str], int, int]:
         if best is not None:
             best.label = s.text
             used.add(s.sid)
+    return used
 
+
+def _is_horizontal(keep: list[Shape]) -> bool:
+    xs = [s.x + s.cx / 2 for s in keep]
+    ys = [s.y + s.cy / 2 for s in keep]
+    return (max(xs) - min(xs)) > 1.2 * (max(ys) - min(ys))
+
+
+def _edge_line(a: Shape, b: Shape, c: Conn) -> str:
+    src, dst = (b, a) if (c.head and not c.tail) else (a, b)
+    both = c.head and c.tail
+    arrow = "<-->" if both else ("-->" if (c.head or c.tail) else "---")
+    lab = f'|"{_label(c.label)}"|' if c.label else ""
+    return f"    {src.key} {arrow}{lab} {dst.key}"
+
+
+def _candidate_nodes(d: Drawing) -> list[Shape]:
+    """Shapes that carry text or are an endpoint of some connector."""
+    return [s for s in d.shapes if s.text or any(s.sid in (c.st, c.end) for c in d.conns)]
+
+
+def _split_linked(
+    nodes: list[Shape], edges: list[tuple[Shape, Shape, Conn]], used: set[str]
+) -> tuple[list[Shape], list[str]]:
+    """Return (nodes that touch an edge, texts of nodes that touch none and are not labels)."""
     linked = {s.sid for a, b, _ in edges for s in (a, b)}
     keep = [s for s in nodes if s.sid in linked]
     orphans = [s.text for s in nodes if s.sid not in linked and s.sid not in used and s.text]
-    unplaced = _apply_marks(d, keep)
+    return keep, orphans
 
+
+def _mermaid_text(keep: list[Shape], edges: list[tuple[Shape, Shape, Conn]]) -> str:
     for i, s in enumerate(keep):
         s.key = f"n{i + 1}"
-    xs = [s.x + s.cx / 2 for s in keep]
-    ys = [s.y + s.cy / 2 for s in keep]
-    horizontal = (max(xs) - min(xs)) > 1.2 * (max(ys) - min(ys))
-    lines = [f"flowchart {'LR' if horizontal else 'TD'}"]
+    lines = [f"flowchart {'LR' if _is_horizontal(keep) else 'TD'}"]
     for s in sorted(keep, key=lambda s: (s.y, s.x)):
         lines.append("    " + _node_def(s.key, s))
-    for a, b, c in edges:
-        src, dst = (b, a) if (c.head and not c.tail) else (a, b)
-        both = c.head and c.tail
-        arrow = "<-->" if both else ("-->" if (c.head or c.tail) else "---")
-        lab = f'|"{_label(c.label)}"|' if c.label else ""
-        lines.append(f"    {src.key} {arrow}{lab} {dst.key}")
-    return "\n".join(lines), orphans, unresolved, unplaced
+    lines.extend(_edge_line(a, b, c) for a, b, c in edges)
+    return "\n".join(lines)
+
+
+def render(d: Drawing) -> tuple[str | None, list[str], int, int]:
+    """Return (mermaid or None, orphan texts, unresolved connectors, unplaced marks)."""
+    nodes = _candidate_nodes(d)
+    edges, unresolved = _resolve_edges(d, nodes)
+    if not edges:
+        return None, [s.text for s in nodes if s.text], unresolved, 0
+
+    used = _attach_edge_labels(d, nodes, edges)
+    keep, orphans = _split_linked(nodes, edges, used)
+    unplaced = _apply_marks(d, keep)
+    return _mermaid_text(keep, edges), orphans, unresolved, unplaced
 
 
 def shapes_section(label: str, d: Drawing, *, list_orphans: bool) -> str:
@@ -499,11 +535,13 @@ def smartart_markdown(root: ET.Element) -> str:
                 emit(c)
                 lines.append(f"    {keys[n]} --> {keys[c]}")
 
-        for t in tops:
-            emit(t)
+        for top in tops:
+            emit(top)
     elif any(w in doc_layout for w in ("process", "chevron", "arrow", "cycle", "timeline")):
         lines = ["flowchart LR"] + ["    " + node(t) for t in tops]
-        lines += [f"    {keys[a]} --> {keys[b]}" for a, b in zip(tops, tops[1:])]
+        lines += [
+            f"    {keys[p]} --> {keys[q]}" for p, q in zip(tops, tops[1:], strict=False)
+        ]
         if "cycle" in doc_layout and len(tops) > 2:
             lines.append(f"    {keys[tops[-1]]} --> {keys[tops[0]]}")
     else:

@@ -74,7 +74,7 @@ def _metadata(arxiv_id: str) -> dict:
         "title": txt("title"),
         "abstract": txt("summary"),
         "published": txt("published")[:10],
-        "authors": [txt_a for a in dml.descendants(entry, "author") if (txt_a := (dml.child(a, "name").text or "").strip())],
+        "authors": [txt_a for a in dml.descendants(entry, "author") if (txt_a := ((n.text if (n := dml.child(a, "name")) is not None else "") or "").strip())],
         "categories": [c.get("term", "") for c in dml.descendants(entry, "category")],
     }
 

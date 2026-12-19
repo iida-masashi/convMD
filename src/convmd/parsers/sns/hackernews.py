@@ -8,7 +8,7 @@ import re
 from pathlib import Path
 
 from convmd.core.http import get_json
-from convmd.core.utils import generate_frontmatter, sanitize_filename, unique_output_path
+from convmd.parsers.common import save_markdown
 
 logger = logging.getLogger(__name__)
 
@@ -59,7 +59,6 @@ def convert_hackernews(url: str, output_dir: Path, *, comment_limit: int = 15) -
     title = item.get("title", f"HN Item {item_id}")
     perma = f"https://news.ycombinator.com/item?id={item_id}"
     lines = [
-        generate_frontmatter(title, perma, tags=["hackernews"]),
         f"# {title}\n\n",
         f"by **{item.get('by', '?')}** — {item.get('score', 0)} pts\n\n",
     ]
@@ -74,8 +73,4 @@ def convert_hackernews(url: str, output_dir: Path, *, comment_limit: int = 15) -
         if kid:
             lines.append(_render_comment(kid, 0, comment_limit))
 
-    safe = sanitize_filename(title)
-    path = unique_output_path(output_dir, safe, perma)
-    path.write_text("".join(lines), encoding="utf-8")
-    logger.info(f"Saved Hacker News thread to {path}")
-    return path
+    return save_markdown(title, perma, ["hackernews"], "".join(lines), output_dir)

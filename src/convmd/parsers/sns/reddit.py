@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 
 from convmd.core.http import get_json
-from convmd.core.utils import generate_frontmatter, sanitize_filename, unique_output_path
+from convmd.parsers.common import save_markdown
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +44,6 @@ def convert_reddit(url: str, output_dir: Path, *, comment_limit: int = 20) -> Pa
     permalink = "https://www.reddit.com" + post.get("permalink", "")
 
     lines: list[str] = [
-        generate_frontmatter(title, permalink, tags=["reddit", sub]),
         f"# {title}\n\n",
         f"**r/{sub}** — posted by u/{post.get('author', '?')}\n\n",
     ]
@@ -65,8 +64,4 @@ def convert_reddit(url: str, output_dir: Path, *, comment_limit: int = 20) -> Pa
         score = cd.get("score", 0)
         lines.append(f"**u/{author}** ({score} pts):\n\n{text}\n\n---\n\n")
 
-    safe = sanitize_filename(title)
-    path = unique_output_path(output_dir, safe, permalink)
-    path.write_text("".join(lines), encoding="utf-8")
-    logger.info(f"Saved Reddit thread to {path}")
-    return path
+    return save_markdown(title, permalink, ["reddit", sub], "".join(lines), output_dir)

@@ -20,6 +20,79 @@ logger = logging.getLogger(__name__)
 _AUDIO_EXTENSIONS = {".mp3", ".wav", ".m4a", ".mp4", ".flac", ".ogg", ".aac"}
 
 
+def _copy_markdown_file(target_path: Path, output_dir: Path) -> Path:
+    """Copy a local ``.md`` file into ``output_dir`` (no-op when already there)."""
+    output_dir.mkdir(parents=True, exist_ok=True)
+    dest_path = output_dir / target_path.name
+    if target_path.resolve() != dest_path.resolve():
+        shutil.copy2(target_path, dest_path)
+        logger.info(f"Copied markdown file to {dest_path}")
+    return dest_path
+
+
+def _convert_local_file(
+    target_path: Path, output_dir: Path, cfg: RunConfig | None
+) -> Path | None:
+    """Route an existing local file to the markdown / audio / local-format / office handler."""
+    logger.info(f"Processing local file: {target_path}")
+
+    if target_path.suffix.lower() == ".md":
+        return _copy_markdown_file(target_path, output_dir)
+
+    if target_path.suffix.lower() in _AUDIO_EXTENSIONS:
+        from convmd.parsers.media.audio import convert_audio_file
+
+        return convert_audio_file(
+            target_path,
+            output_dir,
+            source_url=cfg.source_url if cfg else None,
+        )
+
+    from convmd.parsers.local_formats import NOT_HANDLED, convert_local_file
+
+    local = convert_local_file(
+        target_path, output_dir, source_url=cfg.source_url if cfg else None
+    )
+    if local is not NOT_HANDLED:
+        return local
+
+    from convmd.parsers.office import convert_office_file
+
+    return convert_office_file(
+        target_path,
+        output_dir,
+        ai_extract=cfg.ai_extract if cfg else False,
+        ocr=cfg.ocr if cfg else False,
+        schema=cfg.schema if cfg else None,
+        source_url=cfg.source_url if cfg else None,
+        pdf_engine=cfg.pdf_engine if cfg else "auto",
+        pages=getattr(cfg, "pages", None) if cfg else None,
+    )
+
+
+def _convert_url(target_str: str, output_dir: Path, cfg: RunConfig | None) -> Path | None:
+    """Dispatch a URL target, then optionally route the result into the evidence folder."""
+    logger.info(f"Analyzing URL: {target_str}")
+    from convmd.routing import dispatch_url
+
+    # Return Path when a real parser produced one; return None when dispatch_url
+    # is a mock (preserving test_process_target_url_routes_to_dispatch) or multi-file.
+    res = dispatch_url(target_str, output_dir, cfg)
+    if isinstance(res, Path) and cfg is not None and (
+        getattr(cfg, "evidence_theme", None) or getattr(cfg, "evidence_auto", False)
+    ):
+        from convmd.core.evidence import route_output_to_evidence
+
+        res = route_output_to_evidence(
+            res,
+            output_dir,
+            target_str,
+            theme=getattr(cfg, "evidence_theme", None),
+            auto=getattr(cfg, "evidence_auto", False),
+        )
+    return res if isinstance(res, Path) else None
+
+
 def process_target(
     target_str: str,
     target_path: Path,
@@ -29,65 +102,8 @@ def process_target(
     """Process a single target URL or file — preserved as a stable public API for tests."""
     try:
         if target_path.exists() and target_path.is_file():
-            logger.info(f"Processing local file: {target_path}")
-
-            if target_path.suffix.lower() == ".md":
-                output_dir.mkdir(parents=True, exist_ok=True)
-                dest_path = output_dir / target_path.name
-                if target_path.resolve() != dest_path.resolve():
-                    shutil.copy2(target_path, dest_path)
-                    logger.info(f"Copied markdown file to {dest_path}")
-                return dest_path
-
-            if target_path.suffix.lower() in _AUDIO_EXTENSIONS:
-                from convmd.parsers.media.audio import convert_audio_file
-
-                return convert_audio_file(
-                    target_path,
-                    output_dir,
-                    source_url=cfg.source_url if cfg else None,
-                )
-
-            from convmd.parsers.local_formats import NOT_HANDLED, convert_local_file
-
-            local = convert_local_file(
-                target_path, output_dir, source_url=cfg.source_url if cfg else None
-            )
-            if local is not NOT_HANDLED:
-                return local
-
-            from convmd.parsers.office import convert_office_file
-
-            return convert_office_file(
-                target_path,
-                output_dir,
-                ai_extract=cfg.ai_extract if cfg else False,
-                ocr=cfg.ocr if cfg else False,
-                schema=cfg.schema if cfg else None,
-                source_url=cfg.source_url if cfg else None,
-                pdf_engine=cfg.pdf_engine if cfg else "auto",
-                pages=getattr(cfg, "pages", None) if cfg else None,
-            )
-
-        logger.info(f"Analyzing URL: {target_str}")
-        from convmd.routing import dispatch_url
-
-        # Return Path when a real parser produced one; return None when dispatch_url
-        # is a mock (preserving test_process_target_url_routes_to_dispatch) or multi-file.
-        res = dispatch_url(target_str, output_dir, cfg)
-        if isinstance(res, Path) and cfg is not None and (
-            getattr(cfg, "evidence_theme", None) or getattr(cfg, "evidence_auto", False)
-        ):
-            from convmd.core.evidence import route_output_to_evidence
-
-            res = route_output_to_evidence(
-                res,
-                output_dir,
-                target_str,
-                theme=getattr(cfg, "evidence_theme", None),
-                auto=getattr(cfg, "evidence_auto", False),
-            )
-        return res if isinstance(res, Path) else None
+            return _convert_local_file(target_path, output_dir, cfg)
+        return _convert_url(target_str, output_dir, cfg)
     except Exception:
         logger.exception(f"Failed to process target '{target_str}'")
         return None
@@ -110,6 +126,31 @@ def _md_snapshot(output_dir: Path) -> dict[Path, float]:
     }
 
 
+def _collect_produced(p: Path | None) -> list[Path]:
+    """Files named by a ``process_target`` result (a file, or the .md files under a directory)."""
+    produced: list[Path] = []
+    if isinstance(p, Path):
+        if p.is_dir():
+            produced.extend(
+                md_file
+                for md_file in p.rglob("*.md")
+                if md_file.is_file() and not _is_pipeline_artifact(md_file.name)
+            )
+        else:
+            produced.append(p)
+    return produced
+
+
+def _add_snapshot_changes(
+    produced: list[Path], before: dict[Path, float], output_dir: Path
+) -> None:
+    """Append files in ``output_dir`` that are new or modified since ``before``."""
+    after = _md_snapshot(output_dir)
+    for path, mtime in after.items():
+        if (path not in before or mtime != before[path]) and path not in produced:
+            produced.append(path)
+
+
 def _process_single_batch_target(
     target: str, cfg: RunConfig, snapshot_lock: threading.Lock
 ) -> tuple[str, list[Path], bool]:
@@ -127,40 +168,16 @@ def _process_single_batch_target(
         with snapshot_lock:
             before = _md_snapshot(cfg.output_dir)
             p = process_target(target, target_path, cfg.output_dir, cfg)
-            produced: list[Path] = []
-            if isinstance(p, Path):
-                if p.is_dir():
-                    produced.extend(
-                        md_file
-                        for md_file in p.rglob("*.md")
-                        if md_file.is_file() and not _is_pipeline_artifact(md_file.name)
-                    )
-                else:
-                    produced.append(p)
-            after = _md_snapshot(cfg.output_dir)
-            for path, mtime in after.items():
-                if (path not in before or mtime != before[path]) and path not in produced:
-                    produced.append(path)
+            produced = _collect_produced(p)
+            _add_snapshot_changes(produced, before, cfg.output_dir)
     else:
         with snapshot_lock:
             before = _md_snapshot(cfg.output_dir)
         p = process_target(target, target_path, cfg.output_dir, cfg)
-        produced = []
-        if isinstance(p, Path):
-            if p.is_dir():
-                produced.extend(
-                    md_file
-                    for md_file in p.rglob("*.md")
-                    if md_file.is_file() and not _is_pipeline_artifact(md_file.name)
-                )
-            else:
-                produced.append(p)
+        produced = _collect_produced(p)
         if not produced or (isinstance(p, Path) and p.is_dir()):
             with snapshot_lock:
-                after = _md_snapshot(cfg.output_dir)
-                for path, mtime in after.items():
-                    if (path not in before or mtime != before[path]) and path not in produced:
-                        produced.append(path)
+                _add_snapshot_changes(produced, before, cfg.output_dir)
 
     if not produced:
         logger.warning(f"No output produced for '{target}'; marking as failed.")
@@ -380,7 +397,8 @@ def embed_phase(files: list[Path], cfg: RunConfig) -> None:
         logger.error(f"Embedding phase failed: {e}")
 
 
-def dispatch_phase(files: list[Path], summary_path: Path | None, cfg: RunConfig) -> None:
+def _export_to_obsidian_api(files: list[Path]) -> None:
+    """Push files to the Obsidian Local REST API when both env vars are set."""
     import os
 
     obsidian_api_url = os.environ.get("OBSIDIAN_REST_API_URL")
@@ -393,6 +411,11 @@ def dispatch_phase(files: list[Path], summary_path: Path | None, cfg: RunConfig)
             logger.info(f"Exporting to Obsidian via API: {md_file.name}")
             export_to_obsidian_api(md_file, obsidian_api_url, obsidian_api_key, target_folder="Clippings")
 
+
+def _export_to_notion(files: list[Path]) -> None:
+    """Push files to a Notion database when both env vars are set."""
+    import os
+
     notion_api_token = os.environ.get("NOTION_API_TOKEN")
     notion_database_id = os.environ.get("NOTION_DATABASE_ID")
 
@@ -403,6 +426,34 @@ def dispatch_phase(files: list[Path], summary_path: Path | None, cfg: RunConfig)
             logger.info(f"Exporting to Notion: {md_file.name}")
             export_to_notion(md_file, notion_api_token, notion_database_id)
 
+
+def _export_format(files: list[Path], cfg: RunConfig) -> None:
+    """Convert outputs to ``cfg.format`` (non-md); failures are logged, not raised."""
+    if cfg.format != "md" and files:
+        try:
+            from convmd.exporters import export_files
+
+            export_files(cfg.format, files, cfg.output_dir)
+        except Exception as e:
+            logger.warning(f"Export to {cfg.format} failed: {e}")
+
+
+def _open_in_obsidian(cfg: RunConfig) -> None:
+    """Open the configured vault in Obsidian, or warn when no vault path is given."""
+    if cfg.obsidian_vault:
+        from convmd.integrations.obsidian import open_in_obsidian
+
+        open_in_obsidian(cfg.obsidian_vault)
+    else:
+        logger.warning(
+            "To use --open-obsidian, please provide the path to your vault with --obsidian-vault."
+        )
+
+
+def dispatch_phase(files: list[Path], summary_path: Path | None, cfg: RunConfig) -> None:
+    _export_to_obsidian_api(files)
+    _export_to_notion(files)
+
     if cfg.slack_webhook and summary_path and summary_path.exists():
         from convmd.integrations.slack import send_to_slack
 
@@ -412,23 +463,10 @@ def dispatch_phase(files: list[Path], summary_path: Path | None, cfg: RunConfig)
         for md_file in files:
             upload_to_notebooklm(cfg.notebooklm, md_file)
 
-    if cfg.format != "md" and files:
-        try:
-            from convmd.exporters import export_files
-
-            export_files(cfg.format, files, cfg.output_dir)
-        except Exception as e:
-            logger.warning(f"Export to {cfg.format} failed: {e}")
+    _export_format(files, cfg)
 
     if cfg.open_obsidian:
-        if cfg.obsidian_vault:
-            from convmd.integrations.obsidian import open_in_obsidian
-
-            open_in_obsidian(cfg.obsidian_vault)
-        else:
-            logger.warning(
-                "To use --open-obsidian, please provide the path to your vault with --obsidian-vault."
-            )
+        _open_in_obsidian(cfg)
 
 
 def diff_phase(files: list[Path], cfg: RunConfig) -> list[Path]:
