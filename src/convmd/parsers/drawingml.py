@@ -16,6 +16,7 @@ from __future__ import annotations
 import posixpath
 import re
 import zipfile
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from xml.etree import ElementTree as ET
 
@@ -189,6 +190,37 @@ def walk(node: ET.Element, xf: Xform, out: Drawing) -> None:
             _add_shape(el, xf, out)
 
 
+def _shape_id(c_pr: ET.Element | None, out: Drawing) -> str:
+    sid = c_pr.get("id") if c_pr is not None else None
+    return sid or f"_auto{len(out.shapes) + len(out.conns)}"
+
+
+def _has_arrow(ln: ET.Element | None, tag: str) -> bool:
+    e = child(ln, tag)
+    return e is not None and e.get("type", "none") != "none"
+
+
+def _make_conn(
+    cxn_pr: ET.Element | None,
+    xfrm: ET.Element,
+    sp_pr: ET.Element | None,
+    p_start: tuple[float, float],
+    p_end: tuple[float, float],
+) -> Conn:
+    st = end = None
+    if cxn_pr is not None:
+        s, e = child(cxn_pr, "stCxn"), child(cxn_pr, "endCxn")
+        st = s.get("id") if s is not None else None
+        end = e.get("id") if e is not None else None
+    (x1, y1), (x2, y2) = p_start, p_end
+    flip_h = xfrm.get("flipH") in ("1", "true")
+    flip_v = xfrm.get("flipV") in ("1", "true")
+    p1 = (x2 if flip_h else x1, y2 if flip_v else y1)
+    p2 = (x1 if flip_h else x2, y1 if flip_v else y2)
+    ln = child(sp_pr, "ln")
+    return Conn(st, end, p1, p2, _has_arrow(ln, "headEnd"), _has_arrow(ln, "tailEnd"))
+
+
 def _add_shape(el: ET.Element, xf: Xform, out: Drawing) -> None:
     sp_pr = child(el, "spPr")
     xfrm = child(sp_pr, "xfrm")
@@ -204,9 +236,7 @@ def _add_shape(el: ET.Element, xf: Xform, out: Drawing) -> None:
 
     nv = first(el, "nvSpPr", "nvCxnSpPr")
     c_pr = child(nv, "cNvPr") if nv is not None else child(el, "cNvPr")
-    sid = c_pr.get("id") if c_pr is not None else None
-    if not sid:
-        sid = f"_auto{len(out.shapes) + len(out.conns)}"
+    sid = _shape_id(c_pr, out)
 
     cxn_pr = child(nv, "cNvCxnSpPr") if nv is not None else None
     if cxn_pr is None:
@@ -214,22 +244,7 @@ def _add_shape(el: ET.Element, xf: Xform, out: Drawing) -> None:
     is_conn = lname(el) == "cxnSp" or cxn_pr is not None or bool(_LINE_PRST.match(prst))
 
     if is_conn:
-        st = end = None
-        if cxn_pr is not None:
-            s, e = child(cxn_pr, "stCxn"), child(cxn_pr, "endCxn")
-            st = s.get("id") if s is not None else None
-            end = e.get("id") if e is not None else None
-        flip_h = xfrm.get("flipH") in ("1", "true")
-        flip_v = xfrm.get("flipV") in ("1", "true")
-        p1 = (x2 if flip_h else x1, y2 if flip_v else y1)
-        p2 = (x1 if flip_h else x2, y1 if flip_v else y2)
-        ln = child(sp_pr, "ln")
-
-        def has_arrow(tag: str) -> bool:
-            e2 = child(ln, tag)
-            return e2 is not None and e2.get("type", "none") != "none"
-
-        out.conns.append(Conn(st, end, p1, p2, has_arrow("headEnd"), has_arrow("tailEnd")))
+        out.conns.append(_make_conn(cxn_pr, xfrm, sp_pr, (x1, y1), (x2, y2)))
         return
 
     cnv_sp = child(nv, "cNvSpPr") if nv is not None else child(el, "cNvSpPr")
@@ -485,24 +500,28 @@ def smartart_refs(el: ET.Element) -> list[str]:
     return [r for e in descendants(el, "relIds") if (r := attr_ns(e, "dm"))]
 
 
-def smartart_markdown(root: ET.Element) -> str:
-    """SmartArt data model -> Mermaid (hierarchy / process / cycle) or a bullet list."""
+def _smartart_nodes(root: ET.Element) -> tuple[str | None, str, dict[str, str]]:
+    """(doc point id, lower-cased layout type id, node modelId -> text)."""
     texts: dict[str, str] = {}
     doc_id = None
+    doc_layout = ""
     for pt in descendants(root, "pt"):
         typ = pt.get("type", "node")
         mid = pt.get("modelId", "")
         if typ == "doc":
             doc_id = mid
             pr = child(pt, "prSet")
-            lo = (pr.get("loTypeId", "") if pr is not None else "").lower()
-            doc_layout = lo
+            doc_layout = (pr.get("loTypeId", "") if pr is not None else "").lower()
         elif typ == "node":
             t = child(pt, "t")
             texts[mid] = text_of(t).replace("\n", " ") if t is not None else ""
-    if doc_id is None or not texts:
-        return ""
-    doc_layout = locals().get("doc_layout", "")
+    return doc_id, doc_layout, texts
+
+
+def _smartart_children(
+    root: ET.Element, texts: dict[str, str], doc_id: str
+) -> dict[str, list[tuple[int, str]]]:
+    """parent id -> ordered (srcOrd, child id) from ``parOf`` connections."""
     children: dict[str, list[tuple[int, str]]] = {}
     for c in descendants(root, "cxn"):
         if c.get("type", "parOf") != "parOf":
@@ -512,6 +531,48 @@ def smartart_markdown(root: ET.Element) -> str:
             children.setdefault(src, []).append((_int(c.get("srcOrd")), dst))
     for k in children:
         children[k].sort()
+    return children
+
+
+def _smartart_tree_lines(
+    tops: list[str],
+    children: dict[str, list[tuple[int, str]]],
+    keys: dict[str, str],
+    node: Callable[[str], str],
+) -> list[str]:
+    lines = ["flowchart TD"]
+    seen: set[str] = set()
+
+    def emit(n: str) -> None:
+        if n in seen:
+            return
+        seen.add(n)
+        lines.append("    " + node(n))
+        for _o, c in children.get(n, []):
+            emit(c)
+            lines.append(f"    {keys[n]} --> {keys[c]}")
+
+    for top in tops:
+        emit(top)
+    return lines
+
+
+def _smartart_chain_lines(
+    tops: list[str], keys: dict[str, str], node: Callable[[str], str], doc_layout: str
+) -> list[str]:
+    lines = ["flowchart LR"] + ["    " + node(t) for t in tops]
+    lines += [f"    {keys[p]} --> {keys[q]}" for p, q in zip(tops, tops[1:], strict=False)]
+    if "cycle" in doc_layout and len(tops) > 2:
+        lines.append(f"    {keys[tops[-1]]} --> {keys[tops[0]]}")
+    return lines
+
+
+def smartart_markdown(root: ET.Element) -> str:
+    """SmartArt data model -> Mermaid (hierarchy / process / cycle) or a bullet list."""
+    doc_id, doc_layout, texts = _smartart_nodes(root)
+    if doc_id is None or not texts:
+        return ""
+    children = _smartart_children(root, texts, doc_id)
     tops = [n for _o, n in children.get(doc_id, [])]
     if not tops:
         return ""
@@ -520,30 +581,11 @@ def smartart_markdown(root: ET.Element) -> str:
     def node(n: str) -> str:
         return f'{keys[n]}["{_label(texts[n]) or "&nbsp;"}"]'
 
-    depth2 = any(children.get(t) for t in tops)
     lines: list[str]
-    if depth2:
-        lines = ["flowchart TD"]
-        seen: set[str] = set()
-
-        def emit(n: str) -> None:
-            if n in seen:
-                return
-            seen.add(n)
-            lines.append("    " + node(n))
-            for _o, c in children.get(n, []):
-                emit(c)
-                lines.append(f"    {keys[n]} --> {keys[c]}")
-
-        for top in tops:
-            emit(top)
+    if any(children.get(t) for t in tops):
+        lines = _smartart_tree_lines(tops, children, keys, node)
     elif any(w in doc_layout for w in ("process", "chevron", "arrow", "cycle", "timeline")):
-        lines = ["flowchart LR"] + ["    " + node(t) for t in tops]
-        lines += [
-            f"    {keys[p]} --> {keys[q]}" for p, q in zip(tops, tops[1:], strict=False)
-        ]
-        if "cycle" in doc_layout and len(tops) > 2:
-            lines.append(f"    {keys[tops[-1]]} --> {keys[tops[0]]}")
+        lines = _smartart_chain_lines(tops, keys, node, doc_layout)
     else:
         return "\n".join(f"- {texts[t]}" for t in tops if texts[t])
     return "```mermaid\n" + "\n".join(lines) + "\n```"
