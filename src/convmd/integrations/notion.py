@@ -11,10 +11,10 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 from pathlib import Path
 from typing import Any
 
+from convmd.core.frontmatter import parse_frontmatter
 from convmd.core.http import get_client
 
 logger = logging.getLogger(__name__)
@@ -23,54 +23,6 @@ NOTION_VERSION = "2022-06-28"
 NOTION_API_BASE = "https://api.notion.com/v1"
 _TIMEOUT = 10.0
 _MAX_CHILDREN_PER_REQUEST = 100
-
-_FRONTMATTER_RE = re.compile(r"^---\n(.*?)\n---\n+", re.DOTALL)
-_STRING_FIELD_RE = re.compile(r'^([A-Za-z_][A-Za-z0-9_]*):\s*"(.*)"\s*$')
-_LIST_ITEM_RE = re.compile(r'^\s*-\s*"?(.*?)"?\s*$')
-
-
-def _parse_frontmatter(text: str) -> tuple[dict[str, Any], str]:
-    """Parse the minimal subset of ``generate_frontmatter`` output needed here.
-
-    A purpose-built parser (rather than reusing ``exporters.json_exporter``)
-    to avoid an integrations -> exporters import and because that parser's
-    inline-array regex does not handle the block-style ``tags:\\n  - "x"``
-    list that ``generate_frontmatter`` actually emits.
-    """
-    m = _FRONTMATTER_RE.match(text)
-    if not m:
-        return {}, text
-
-    fm: dict[str, Any] = {}
-    lines = m.group(1).split("\n")
-    i = 0
-    while i < len(lines):
-        line = lines[i]
-        list_match = re.match(r"^([A-Za-z_][A-Za-z0-9_]*):\s*$", line)
-        if list_match:
-            key = list_match.group(1)
-            items: list[str] = []
-            i += 1
-            while i < len(lines) and lines[i].startswith("  -"):
-                item_m = _LIST_ITEM_RE.match(lines[i])
-                if item_m:
-                    items.append(item_m.group(1))
-                i += 1
-            fm[key] = items
-            continue
-
-        str_match = _STRING_FIELD_RE.match(line)
-        if str_match:
-            fm[str_match.group(1)] = str_match.group(2)
-        else:
-            plain_match = re.match(r"^([A-Za-z_][A-Za-z0-9_]*):\s*(.*)$", line)
-            if plain_match:
-                val = plain_match.group(2).strip()
-                fm[plain_match.group(1)] = [] if val == "[]" else val
-        i += 1
-
-    body = text[m.end() :]
-    return fm, body
 
 
 def _paragraphs_to_blocks(body: str) -> list[dict[str, Any]]:
@@ -127,10 +79,11 @@ def export_to_notion(file_path: Path, api_token: str, database_id: str) -> bool:
 
     try:
         text = file_path.read_text(encoding="utf-8")
-        fm, body = _parse_frontmatter(text)
+        fm, body = parse_frontmatter(text)
         title = fm.get("title") or file_path.stem
         source = fm.get("source")
-        tags = fm.get("tags") or []
+        raw_tags = fm.get("tags")
+        tags = raw_tags if isinstance(raw_tags, list) else []
 
         with get_client(timeout=_TIMEOUT) as client:
             schema_response = client.get(

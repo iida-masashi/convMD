@@ -10,7 +10,8 @@ import yaml
 
 from convmd import config
 from convmd.core import download, firecrawl_fallback
-from convmd.exporters.json_exporter import JsonExporter, _parse_frontmatter
+from convmd.core.frontmatter import parse_frontmatter
+from convmd.exporters.json_exporter import JsonExporter
 
 # --- config.get_output_dir ---
 
@@ -111,13 +112,13 @@ def test_firecrawl_not_installed_returns_none(monkeypatch):
 
 
 def test_parse_frontmatter_without_block_returns_text_unchanged():
-    assert _parse_frontmatter("just body") == ({}, "just body")
+    assert parse_frontmatter("just body") == ({}, "just body")
 
 
 def test_parse_frontmatter_falls_back_to_regex_on_invalid_yaml():
     text = '---\ntitle: "A: b"\nbad: [unclosed\nurl: x: y: {\ntags: [a, b]\nempty: []\n---\nbody'
-    with patch("convmd.exporters.json_exporter.yaml.safe_load", side_effect=yaml.YAMLError):
-        fm, body = _parse_frontmatter(text)
+    with patch("convmd.core.frontmatter.yaml.safe_load", side_effect=yaml.YAMLError):
+        fm, body = parse_frontmatter(text)
     assert fm["title"] == "A: b"
     assert fm["bad"] == "[unclosed"
     assert fm["tags"] == ["a", "b"]
@@ -127,10 +128,10 @@ def test_parse_frontmatter_falls_back_to_regex_on_invalid_yaml():
 
 def test_parse_frontmatter_regex_fallback_bad_json_quote_and_non_dict_yaml():
     # A non-dict YAML document also routes to the regex fallback.
-    fm, _ = _parse_frontmatter('---\n- just\n- a list\n---\nb')
+    fm, _ = parse_frontmatter('---\n- just\n- a list\n---\nb')
     assert fm == {}
-    with patch("convmd.exporters.json_exporter.yaml.safe_load", side_effect=yaml.YAMLError):
-        fm, _ = _parse_frontmatter('---\ntitle: "bad \\q"\n---\nb')
+    with patch("convmd.core.frontmatter.yaml.safe_load", side_effect=yaml.YAMLError):
+        fm, _ = parse_frontmatter('---\ntitle: "bad \\q"\n---\nb')
     assert fm["title"] == "bad \\q"
 
 
