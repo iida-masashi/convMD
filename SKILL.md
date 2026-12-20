@@ -44,7 +44,7 @@ URLやターゲットを見て以下の表で判断する。convMDはドメイ�
 | note記事単体 (`note.com/<urlname>/n/<key>`) | （なし） | note APIで本文取得。クリエイターURLは最新記事一覧の一括取得 |
 | 一般的なニュース/ブログ・SNS（Zenn, Qiita, note, Wikipedia, GitHub, Reddit, HN, はてな, Substack, Medium） | （なし） | 専用パーサーまたは汎用抽出（trafilatura + BeautifulSoup）で抽出 |
 | 直接取得が403・文字化け・空抽出になるサイト | （なし・自動） | Parallel MCP `web_fetch` フォールバックが自動発動（`extraction: "parallel_web_fetch"` と原典URL明記）。止める場合は `--no-parallel-fallback` |
-| Vaultの `sources/<主題>/` へエビデンス保存 | `--evidence-theme sources/<主題>/<小主題>` または `--evidence-auto` | 日付・バッチ名フォルダを作らず主題フォルダへ振り分け。`.convmd-evidence.yaml` でキーワード→フォルダを上書き可 |
+| 出力を主題フォルダへ振り分け | `--evidence-theme <相対サブディレクトリ>` または `--evidence-auto` | 指定または推定した主題フォルダへ保存。`.convmd-evidence.yaml` でキーワード→フォルダのルールを上書き可。相対パスのみ許可し、衝突時は `_2` を付ける |
 
 ## よく使う追加フラグ
 
@@ -99,13 +99,3 @@ uv run python -m convmd.cli find "<自然文クエリ>" --semantic [--domain <�
 5. 実行後、出力された.mdファイルパスをユーザーに報告する。生成物の中身をこのSkillが独自に加工/要約することはしない（`--transform`はconvMD側の機能として使う）。
 
 詳細な実装（モジュール構成、Gemini呼び出し規約など）は `<convmd-repo>/CLAUDE.md` と `README.md` を参照。
-
-## Vault固有のエビデンス保存規則（skills/convmdから統合）
-
-- 保存先は主題ごとに1ディレクトリとし、日付・バッチ名フォルダを作らない。既存の同主題ディレクトリがあればそこへ寄せる。
-- ファイル名は主題・発行主体・文書名が分かる命名にし、同一内容を重複保存しない。統廃合・改名・移動時は旧パス参照を追随させる。
-- `--evidence-theme <相対パス>`／`--evidence-auto`／`.convmd-evidence.yaml` で主題フォルダを指定・推定する。相対パスのみ許可し、衝突時は `_2` を付ける。
-- 直接取得失敗時はParallel MCP `web_fetch` フォールバックを試み、保存ファイルに `extraction: "parallel_web_fetch"` と「原典ではない」旨、原典URLを明記する。HTTP 429ではその実行中はParallelを停止する。
-- 失敗分類はHTTP、通信、内容、その他に分け、`.convmd_failed.txt` に `URL<TAB>分類<TAB>詳細` で記録する。
-- SEC提出書類は対象外とし、`--sec-user-agent` を指定・提案しない。
-- フォルダ一括の峻別は `convmd-triage` を使う。
