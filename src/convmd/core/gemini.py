@@ -13,19 +13,49 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
-
-from google import genai
-from google.genai import types
+from typing import TYPE_CHECKING, Any
 
 from convmd.constants import Models
 
+if TYPE_CHECKING:
+    from google.genai import types
+
 logger = logging.getLogger(__name__)
 
-# convMD passes no tools, so AFC is unused; disabling it also silences google-genai's
-# per-call "Direct use of automatic function calling" warning (>=2.28).
-NO_AFC = types.AutomaticFunctionCallingConfig(disable=True)
-LOW_THINKING = types.ThinkingConfig(thinking_level=types.ThinkingLevel.LOW)
+# Total attempts per request (429/5xx/timeouts back off exponentially). The SDK does not
+# retry unless told to, and the pipeline sends requests from several threads.
+_RETRY_ATTEMPTS = 5
+
+
+def __getattr__(name: str) -> Any:
+    """Load google-genai (~0.5s to import) only when something first needs it.
+
+    ``genai``, ``NO_AFC`` and ``LOW_THINKING`` stay available as module attributes.
+    """
+    if name == "genai":
+        from google import genai
+
+        return genai
+    if name == "NO_AFC":
+        from google.genai import types
+
+        # convMD passes no tools, so AFC is unused; disabling it also silences google-genai's
+        # per-call "Direct use of automatic function calling" warning (>=2.28).
+        return types.AutomaticFunctionCallingConfig(disable=True)
+    if name == "LOW_THINKING":
+        from google.genai import types
+
+        return types.ThinkingConfig(thinking_level=types.ThinkingLevel.LOW)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _generate_config(thinking: types.ThinkingConfig | None) -> types.GenerateContentConfig:
+    from google.genai import types
+
+    return types.GenerateContentConfig(
+        automatic_function_calling=__getattr__("NO_AFC"),
+        thinking_config=thinking,
+    )
 
 
 def get_api_key() -> str | None:
@@ -44,7 +74,16 @@ def get_client() -> Any | None:
             "API key not found. Please set GEMINI_API_KEY or GOOGLE_API_KEY environment variables."
         )
         return None
-    return genai.Client(api_key=api_key, vertexai=False)
+    from google import genai
+    from google.genai import types
+
+    return genai.Client(
+        api_key=api_key,
+        vertexai=False,
+        http_options=types.HttpOptions(
+            retry_options=types.HttpRetryOptions(attempts=_RETRY_ATTEMPTS)
+        ),
+    )
 
 
 def strip_code_fence(text: str) -> str:
@@ -123,18 +162,17 @@ def generate_text(
     if client is None:
         return None
     try:
+        from google.genai import types
+
         thinking_cfg = (
             types.ThinkingConfig(thinking_level=thinking_level)
             if thinking_level is not None
-            else (LOW_THINKING if model == Models.GEMINI_FLASH else None)
+            else (__getattr__("LOW_THINKING") if model == Models.GEMINI_FLASH else None)
         )
         response = client.models.generate_content(
             model=model,
             contents=prompt,
-            config=types.GenerateContentConfig(
-                automatic_function_calling=NO_AFC,
-                thinking_config=thinking_cfg,
-            ),
+            config=_generate_config(thinking_cfg),
         )
         _tracker.record(model, response)
         raw = response.text if response.text else ""
@@ -164,10 +202,7 @@ def transcribe_image(
             response = client.models.generate_content(
                 model=model,
                 contents=[prompt or default_prompt, img],
-                config=types.GenerateContentConfig(
-                    automatic_function_calling=NO_AFC,
-                    thinking_config=LOW_THINKING,
-                ),
+                config=_generate_config(__getattr__("LOW_THINKING")),
             )
         _tracker.record(model, response)
         return response.text.strip() if response.text else ""
@@ -202,14 +237,13 @@ def _transcribe_pdf_bytes(
     effective_prompt: str,
     model: str,
 ) -> str:
+    from google.genai import types
+
     pdf_part = types.Part.from_bytes(data=pdf_bytes, mime_type="application/pdf")
     response = client.models.generate_content(
         model=model,
         contents=[pdf_part, effective_prompt],
-        config=types.GenerateContentConfig(
-            automatic_function_calling=NO_AFC,
-            thinking_config=LOW_THINKING,
-        ),
+        config=_generate_config(__getattr__("LOW_THINKING")),
     )
     _tracker.record(model, response)
     raw = response.text if response.text else ""

@@ -608,10 +608,21 @@ def _recover_handler_exception(
     )
 
 
+def is_single_html_page(target_url: str) -> bool:
+    """True when the target is one HTML article, i.e. its own response decides the output."""
+    return _allows_ai_fallback(target_url, urlparse(target_url))
+
+
 def dispatch_url(target_url: str, output_dir: Path, cfg: RunConfig | None = None) -> Path | None:
     """Dispatch a URL to the first matching parser."""
     if cfg is None:
         cfg = RunConfig(target=target_url, output_dir=output_dir)
+
+    from convmd.core import failures
+
+    # A failure left over from an earlier attempt (daemon mode, retries) must not decide
+    # which fallbacks this attempt may use.
+    failures.pop_failure(target_url)
 
     parsed = urlparse(target_url)
     can_ai_fallback = _allows_ai_fallback(target_url, parsed)

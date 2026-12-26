@@ -10,6 +10,7 @@ from typing import Any, cast
 import chromadb
 from chromadb import Documents, EmbeddingFunction, Embeddings
 
+from convmd.core.frontmatter import parse_frontmatter
 from convmd.core.gemini import get_client, is_configured
 
 logger = logging.getLogger(__name__)
@@ -115,22 +116,9 @@ class ChromaManager:
         if not is_configured():
             return
 
-        # Optional: Extract title from frontmatter or use filename
-        title = file_path.name
-        original_url = ""
-
-        # Try to parse frontmatter for title and source
-        if text.startswith("---"):
-            end_idx = text.find("\n---", 3)
-            if end_idx != -1:
-                frontmatter = text[3:end_idx]
-                import re
-                url_match = re.search(r'source:\s*"([^"]+)"', frontmatter)
-                if url_match:
-                    original_url = url_match.group(1)
-                title_match = re.search(r'title:\s*"([^"]+)"', frontmatter)
-                if title_match:
-                    title = title_match.group(1)
+        frontmatter, _ = parse_frontmatter(text)
+        title = str(frontmatter.get("title") or file_path.name)
+        original_url = str(frontmatter.get("source") or "")
 
         chunks = _chunk_text(text)
         if not chunks:

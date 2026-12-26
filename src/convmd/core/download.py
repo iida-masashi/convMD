@@ -7,13 +7,14 @@ continue to work without churn.
 
 from __future__ import annotations
 
-import codecs
 import hashlib
 import logging
 import re
 import urllib.parse
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
+
+import httpx
 
 from convmd.constants import DOWNLOAD_TIMEOUT, USER_AGENT
 from convmd.core.http import (
@@ -25,48 +26,6 @@ from convmd.core.http import (
 )
 
 logger = logging.getLogger(__name__)
-
-
-_META_CHARSET_RE = re.compile(
-    rb"""<meta[^>]+charset\s*=\s*["']?([\w\-]+)""", re.IGNORECASE
-)
-
-
-def _is_valid_codec(name: str) -> bool:
-    """Return True iff ``name`` resolves to a real Python codec.
-
-    Guards against bogus meta declarations like ``<meta charset="unicode">`` —
-    ``bytes.decode(name, errors="replace")`` raises ``LookupError`` for unknown
-    codec names (the ``errors`` kwarg only rescues malformed bytes, not lookup).
-    """
-    try:
-        codecs.lookup(name)
-        return True
-    except LookupError:
-        return False
-
-
-def _detect_html_charset(content: bytes, http_charset: str | None) -> str:
-    """Resolve charset from HTML meta tag, then HTTP header, then fallbacks.
-
-    httpx returns ISO-8859-1 when the HTTP header has no charset, which mangles
-    Shift_JIS / EUC-JP pages. Prefer the in-document declaration.
-    """
-    m = _META_CHARSET_RE.search(content[:4096])
-    if m:
-        candidate = m.group(1).decode("ascii", errors="ignore")
-        if candidate and _is_valid_codec(candidate):
-            return candidate
-    if http_charset and http_charset.lower() not in {"iso-8859-1", "ascii"} and _is_valid_codec(
-        http_charset
-    ):
-        return http_charset
-    # Try utf-8 first; if it fails, fall back to cp932 (Windows Japanese).
-    try:
-        content.decode("utf-8")
-        return "utf-8"
-    except UnicodeDecodeError:
-        return "cp932"
 
 
 def fetch_html(url: str, render_js: bool = False) -> str | None:
@@ -101,16 +60,17 @@ def _prepare_image_target(
     return img_url, filename, local_img_path, safe_img_url
 
 
-def _download_single_image(img_url: str, safe_img_url: str, local_img_path: Path) -> bool:
+def _download_single_image(
+    img_url: str, safe_img_url: str, local_img_path: Path, client: httpx.Client
+) -> bool:
     if local_img_path.exists():
         return True
 
     def _attempt() -> None:
         headers = _default_headers(_with_sec_user_agent(safe_img_url, {"User-Agent": USER_AGENT}))
-        with get_client(timeout=DOWNLOAD_TIMEOUT) as client:
-            response = client.get(safe_img_url, headers=headers)
-            response.raise_for_status()
-            local_img_path.write_bytes(response.content)
+        response = client.get(safe_img_url, headers=headers)
+        response.raise_for_status()
+        local_img_path.write_bytes(response.content)
 
     try:
         _request_with_retry(_attempt, url=safe_img_url)
@@ -144,22 +104,21 @@ def process_images(
     items = list(targets.items())
     if items:
         image_dir.mkdir(parents=True, exist_ok=True)  # only when there is something to save
-    if len(items) <= 1 or max_workers <= 1:
-        for raw_url, (img_url, filename, local_path, safe_url) in items:
-            if _download_single_image(img_url, safe_url, local_path):
-                status_by_raw_url[raw_url] = filename
-    else:
-        with ThreadPoolExecutor(max_workers=max_workers) as executor:
-            futures = {
-                raw_url: (
-                    filename,
-                    executor.submit(_download_single_image, img_url, safe_url, local_path),
-                )
-                for raw_url, (img_url, filename, local_path, safe_url) in items
-            }
-            for raw_url, (filename, fut) in futures.items():
-                if fut.result():
-                    status_by_raw_url[raw_url] = filename
+        # One client for the whole document, so images on the same host share connections.
+        with get_client(timeout=DOWNLOAD_TIMEOUT) as client:
+
+            def _download(target: tuple[str, str, Path, str]) -> bool:
+                img_url, _filename, local_path, safe_url = target
+                return _download_single_image(img_url, safe_url, local_path, client)
+
+            if len(items) == 1 or max_workers <= 1:
+                saved = [_download(target) for _, target in items]
+            else:
+                with ThreadPoolExecutor(max_workers=max_workers) as executor:
+                    saved = list(executor.map(_download, [target for _, target in items]))
+        for (raw_url, target), ok in zip(items, saved, strict=True):
+            if ok:
+                status_by_raw_url[raw_url] = target[1]
 
     def replace_img(match: re.Match[str]) -> str:
         alt_text = match.group(1)

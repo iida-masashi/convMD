@@ -32,6 +32,8 @@ _COERCERS: dict[str, Any] = {
     "podcast_limit": int,
     "workers": int,
     "edinet_days": int,
+    "crawl_limit": int,
+    "crawl_delay": float,
     "tag_similarity_cutoff": float,
 }
 
@@ -72,6 +74,11 @@ _ALLOWED_KEYS = {
     "parallel_fallback",
     "evidence_theme",
     "evidence_auto",
+    "crawl_limit",
+    "crawl_delay",
+    "crawl_include",
+    "crawl_exclude",
+    "respect_robots",
 }
 
 

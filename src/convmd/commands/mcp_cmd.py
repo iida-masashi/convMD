@@ -16,7 +16,13 @@ from typing import Any
 from convmd.cli_args import RunConfig
 from convmd.commands.find_cmd import _python_search, _rg_search
 from convmd.config import resolve_default_search_dir
-from convmd.pipeline import diff_phase, embed_phase, extract_phase, transform_phase
+from convmd.pipeline import (
+    diff_phase,
+    embed_phase,
+    extract_phase,
+    record_ai_results,
+    transform_phase,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +53,9 @@ def convert_target_tool(
 
     if not cfg.no_cache:
         diff_phase(files, cfg)
-    files = transform_phase(files, cfg)
+    transformed = transform_phase(files, cfg)
+    record_ai_results(files, transformed, transformed, cfg)
+    files = transformed
     embed_phase(files, cfg)
     sections: list[str] = []
     for md_file in files:

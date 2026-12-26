@@ -1,6 +1,5 @@
 """Characterization tests pinning observable behaviour of pipeline helpers before refactoring."""
 
-import threading
 from pathlib import Path
 from unittest.mock import patch
 
@@ -69,11 +68,11 @@ def test_process_target_local_other_format_handled(tmp_path):
 # --- _process_single_batch_target ---
 
 
-def _noop_dispatch(*_a, **_k):  # plain function: no _mock_name attribute
+def _noop_dispatch(*_a, **_k):
     return None
 
 
-def test_batch_target_mock_mode_returns_file_and_snapshot_diff(tmp_path):
+def test_batch_target_file_result_ignores_other_new_files(tmp_path):
     out = tmp_path / "out"
     out.mkdir()
     ret = out / "ret.md"
@@ -86,33 +85,31 @@ def test_batch_target_mock_mode_returns_file_and_snapshot_diff(tmp_path):
         return ret
 
     with patch("convmd.pipeline.process_target", side_effect=fake):
-        target, produced, ok = pipeline._process_single_batch_target(
-            "u", _cfg(out), threading.Lock()
-        )
+        target, produced, ok = pipeline._process_single_batch_target("u", _cfg(out))
     assert (target, ok) == ("u", True)
-    assert produced == [ret, extra]
+    assert produced == [ret]
 
 
-def test_batch_target_mock_mode_directory_result(tmp_path):
+def test_batch_target_directory_result(tmp_path):
     out = tmp_path / "out"
     sub = out / "sub"
     sub.mkdir(parents=True)
     (sub / "a.md").write_text("a", encoding="utf-8")
     (sub / "a_linked.md").write_text("l", encoding="utf-8")
     with patch("convmd.pipeline.process_target", return_value=sub):
-        _, produced, ok = pipeline._process_single_batch_target("u", _cfg(out), threading.Lock())
+        _, produced, ok = pipeline._process_single_batch_target("u", _cfg(out))
     assert ok and produced == [sub / "a.md"]
 
 
-def test_batch_target_mock_mode_none_and_nothing_written_fails(tmp_path):
+def test_batch_target_none_and_nothing_written_fails(tmp_path):
     out = tmp_path / "out"
     out.mkdir()
     with patch("convmd.pipeline.process_target", return_value=None):
-        res = pipeline._process_single_batch_target("u", _cfg(out), threading.Lock())
+        res = pipeline._process_single_batch_target("u", _cfg(out))
     assert res == ("u", [], False)
 
 
-def test_batch_target_real_mode_path_result_skips_rescan(tmp_path):
+def test_batch_target_path_result_skips_rescan(tmp_path):
     out = tmp_path / "out"
     out.mkdir()
     ret = out / "ret.md"
@@ -121,11 +118,11 @@ def test_batch_target_real_mode_path_result_skips_rescan(tmp_path):
         patch("convmd.routing.dispatch_url", new=_noop_dispatch),
         patch("convmd.pipeline.process_target", new=lambda *a, **k: ret),
     ):
-        res = pipeline._process_single_batch_target("u", _cfg(out), threading.Lock())
+        res = pipeline._process_single_batch_target("u", _cfg(out))
     assert res == ("u", [ret], True)
 
 
-def test_batch_target_real_mode_none_result_uses_snapshot_diff(tmp_path):
+def test_batch_target_none_result_uses_snapshot_diff(tmp_path):
     out = tmp_path / "out"
     out.mkdir()
     old = out / "old.md"
@@ -140,11 +137,11 @@ def test_batch_target_real_mode_none_result_uses_snapshot_diff(tmp_path):
         patch("convmd.routing.dispatch_url", new=_noop_dispatch),
         patch("convmd.pipeline.process_target", new=fake),
     ):
-        res = pipeline._process_single_batch_target("u", _cfg(out), threading.Lock())
+        res = pipeline._process_single_batch_target("u", _cfg(out))
     assert res == ("u", [new], True)
 
 
-def test_batch_target_real_mode_dir_result_adds_snapshot_changes(tmp_path):
+def test_batch_target_dir_result_adds_snapshot_changes(tmp_path):
     out = tmp_path / "out"
     sub = out / "sub"
     sub.mkdir(parents=True)
@@ -160,18 +157,18 @@ def test_batch_target_real_mode_dir_result_adds_snapshot_changes(tmp_path):
         patch("convmd.routing.dispatch_url", new=_noop_dispatch),
         patch("convmd.pipeline.process_target", new=fake),
     ):
-        _, produced, ok = pipeline._process_single_batch_target("u", _cfg(out), threading.Lock())
+        _, produced, ok = pipeline._process_single_batch_target("u", _cfg(out))
     assert ok
     assert produced[0] == a
     assert sorted(produced) == sorted([a, other])
 
 
-def test_batch_target_real_mode_nothing_produced_fails(tmp_path):
+def test_batch_target_nothing_produced_fails(tmp_path):
     out = tmp_path / "out"
     out.mkdir()
     with (
         patch("convmd.routing.dispatch_url", new=_noop_dispatch),
         patch("convmd.pipeline.process_target", new=lambda *a, **k: None),
     ):
-        res = pipeline._process_single_batch_target("u", _cfg(out), threading.Lock())
+        res = pipeline._process_single_batch_target("u", _cfg(out))
     assert res == ("u", [], False)

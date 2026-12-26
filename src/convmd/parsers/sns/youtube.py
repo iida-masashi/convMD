@@ -86,11 +86,7 @@ def _parse_timestamp(ts: str) -> float:
 def fetch_chapters(video_id: str) -> list[tuple[float, str]]:
     """Return ``[(start_seconds, title), ...]`` or empty list if none found."""
     watch_url = f"https://www.youtube.com/watch?v={video_id}"
-    html = (
-        get_html(watch_url)
-        if hasattr(get_html, "_mock_name")
-        else get_html(watch_url, check_spa=False)
-    )
+    html = get_html(watch_url, check_spa=False)
     if not html:
         return []
 

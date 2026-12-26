@@ -1,4 +1,4 @@
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, patch
 
 from convmd.core.iiif import process_iiif_manifest
 
@@ -33,7 +33,7 @@ def test_process_iiif_manifest_success(mock_transcribe, mock_download, mock_get,
 
     mock_get.assert_called_once_with(manifest_url, timeout=60.0)
     mock_download.assert_called_once_with(
-        "http://example.com/img1.jpg", image_dir / "page_0001.jpg"
+        "http://example.com/img1.jpg", image_dir / "page_0001.jpg", ANY
     )
     mock_transcribe.assert_called_once()
 

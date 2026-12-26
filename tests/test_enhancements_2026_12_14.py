@@ -187,9 +187,12 @@ def test_routing_parallel_fallback_on_empty(tmp_path):
 
 def test_routing_parallel_skipped_for_404(tmp_path):
     cfg = RunConfig(target="x", output_dir=tmp_path)
-    failures.record_failure("https://example.com/gone", failures.HTTP_404, "HTTP 404", 404)
+
+    def not_found(url, *_a, **_k):
+        failures.record_failure(url, failures.HTTP_404, "HTTP 404", 404)
+
     with (
-        patch("convmd.parsers.general.convert_general_website", return_value=None),
+        patch("convmd.parsers.general.convert_general_website", side_effect=not_found),
         patch("convmd.core.parallel_fallback.convert_via_parallel") as mock_parallel,
         patch("convmd.core.http.get_html", return_value=None),
     ):

@@ -165,22 +165,6 @@ def test_json_exporter_non_list_tags_become_empty(tmp_path):
 # --- download: charset detection ---
 
 
-def test_is_valid_codec():
-    assert download._is_valid_codec("utf-8")
-    assert not download._is_valid_codec("unicode-bogus-xyz")
-
-
-def test_detect_charset_prefers_meta_then_header_then_fallback():
-    meta = b'<html><meta charset="shift_jis"></html>'
-    assert download._detect_html_charset(meta, "utf-8") == "shift_jis"
-    bogus = b'<meta charset="nonsense-codec">'
-    assert download._detect_html_charset(bogus, "euc-jp") == "euc-jp"
-    assert download._detect_html_charset(b"plain", "ISO-8859-1") == "utf-8"
-    assert download._detect_html_charset(b"plain", None) == "utf-8"
-    assert download._detect_html_charset("日本語".encode("cp932"), None) == "cp932"
-    assert download._detect_html_charset(b"x", "no-such-codec") == "utf-8"
-
-
 def test_fetch_html_delegates_to_get_html():
     with patch("convmd.core.http.get_html", return_value="<p/>") as m:
         assert download.fetch_html("https://e.com", render_js=True) == "<p/>"
@@ -230,23 +214,23 @@ def _client(content=b"IMG", status_error=None):
 
 def test_download_single_image_writes_file(tmp_path):
     dest = tmp_path / "i.png"
-    with patch("convmd.core.http.httpx.Client", return_value=_client(b"BYTES")):
-        assert download._download_single_image("https://e/i.png", "https://e/i.png", dest)
+    client = _client(b"BYTES").__enter__()
+    assert download._download_single_image("https://e/i.png", "https://e/i.png", dest, client)
     assert dest.read_bytes() == b"BYTES"
 
 
 def test_download_single_image_existing_file_short_circuits(tmp_path):
     dest = tmp_path / "i.png"
     dest.write_bytes(b"old")
-    with patch("convmd.core.http.httpx.Client") as m:
-        assert download._download_single_image("u", "u", dest)
-    m.assert_not_called()
+    client = MagicMock()
+    assert download._download_single_image("u", "u", dest, client)
+    client.get.assert_not_called()
 
 
 def test_download_single_image_failure_returns_false_and_redacts(tmp_path, caplog):
     dest = tmp_path / "i.png"
     with patch("convmd.core.download._request_with_retry", side_effect=RuntimeError("boom")):
-        assert not download._download_single_image("https://e/i.png", "https://e/i.png", dest)
+        assert not download._download_single_image("https://e/i.png", "https://e/i.png", dest, MagicMock())
     assert not dest.exists()
     assert "Failed to download image" in caplog.text
 
@@ -258,7 +242,7 @@ def test_process_images_rewrites_successes_and_keeps_failures(tmp_path, workers)
         "![b](https://e.com/bad.png) ![d](data:image/png;base64,AA)"
     )
 
-    def fake(img_url, safe_url, local):
+    def fake(img_url, safe_url, local, client):
         if "bad" in safe_url:
             return False
         local.write_bytes(b"x")
