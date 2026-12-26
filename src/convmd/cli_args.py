@@ -8,6 +8,7 @@ positional argument before parsing (see ``cli.main``).
 from __future__ import annotations
 
 import argparse
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -50,7 +51,21 @@ class RunConfig:
     parallel_fallback: bool = True
     evidence_theme: str | None = None
     evidence_auto: bool = False
+    crawl_limit: int = 200
+    crawl_delay: float = 0.0
+    crawl_include: str | None = None
+    crawl_exclude: str | None = None
+    respect_robots: bool = True
     extra: dict = field(default_factory=dict)
+
+
+def _regex(value: str) -> str:
+    """argparse type: a valid regular expression, kept as a string."""
+    try:
+        re.compile(value)
+    except re.error as e:
+        raise argparse.ArgumentTypeError(f"invalid regular expression {value!r}: {e}") from e
+    return value
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -81,6 +96,40 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--notebooklm", type=str, default=None)
     parser.add_argument("--auto-link", action="store_true")
     parser.add_argument("--depth", type=int, default=0)
+    parser.add_argument(
+        "--crawl-limit",
+        type=int,
+        default=200,
+        help="--depth only: maximum number of pages to convert (default: 200, 0 = unlimited).",
+    )
+    parser.add_argument(
+        "--crawl-delay",
+        type=float,
+        default=0.0,
+        metavar="SECONDS",
+        help="--depth only: minimum time between page requests (default: 0). A longer "
+        "Crawl-delay in the site's robots.txt takes precedence.",
+    )
+    parser.add_argument(
+        "--crawl-include",
+        type=_regex,
+        default=None,
+        metavar="REGEX",
+        help="--depth only: follow just the links whose URL matches.",
+    )
+    parser.add_argument(
+        "--crawl-exclude",
+        type=_regex,
+        default=None,
+        metavar="REGEX",
+        help="--depth only: skip links whose URL matches.",
+    )
+    parser.add_argument(
+        "--ignore-robots",
+        dest="respect_robots",
+        action="store_false",
+        help="--depth only: follow links even if robots.txt disallows them.",
+    )
     parser.add_argument("--summary", action="store_true")
     parser.add_argument("--slack-webhook", type=str, default=None)
     parser.add_argument("--interval", type=int, default=0)
@@ -140,7 +189,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--workers",
         type=int,
         default=4,
-        help="Max concurrent workers for batch processing, image downloads, and IIIF OCR (default: 4).",
+        help="Max concurrent workers for batch processing, image downloads, IIIF OCR, "
+        "--transform and --auto-link (default: 4).",
     )
     parser.add_argument(
         "--pages",
@@ -295,4 +345,9 @@ def to_run_config(args: argparse.Namespace, output_dir: Path) -> RunConfig:
         parallel_fallback=_typed(args, "parallel_fallback", True, bool),
         evidence_theme=_typed(args, "evidence_theme", None, str),
         evidence_auto=_typed(args, "evidence_auto", False, bool),
+        crawl_limit=max(0, _typed(args, "crawl_limit", 200, int)),
+        crawl_delay=max(0.0, float(_typed(args, "crawl_delay", 0.0, (int, float)))),
+        crawl_include=_typed(args, "crawl_include", None, str),
+        crawl_exclude=_typed(args, "crawl_exclude", None, str),
+        respect_robots=_typed(args, "respect_robots", True, bool),
     )

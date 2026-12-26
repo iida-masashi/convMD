@@ -27,13 +27,9 @@ def convert_reddit(url: str, output_dir: Path, *, comment_limit: int = 20) -> Pa
         f"https://www.reddit.com/r/{sub}/comments/{thread_id}.json"
         f"?limit={comment_limit}&raw_json=1"
     )
-    data = (
-        get_json(json_url)
-        if hasattr(get_json, "_mock_name")
-        else get_json(
-            json_url,
-            headers={"User-Agent": "convmd/0.1 (+https://github.com/iida-masashi/convMD)"},
-        )
+    data = get_json(
+        json_url,
+        headers={"User-Agent": "convmd/0.1 (+https://github.com/iida-masashi/convMD)"},
     )
     if not data or not isinstance(data, list) or len(data) < 2:
         return None

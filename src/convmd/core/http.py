@@ -8,20 +8,23 @@ All outbound HTTP in convmd should funnel through here so that:
 
 from __future__ import annotations
 
+import codecs
 import logging
 import os
 import random
 import re
+import ssl
 import threading
 import time
 import urllib.parse
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable, Mapping, TypeVar
 
 import httpx
 
 from convmd.constants import DEFAULT_TIMEOUT, USER_AGENT
-from convmd.core import failures
+from convmd.core import failures, revalidate
 
 logger = logging.getLogger(__name__)
 
@@ -103,17 +106,28 @@ def _verify_default() -> bool:
     return os.environ.get("CONVMD_INSECURE_SSL", "").lower() not in {"1", "true", "yes"}
 
 
+@lru_cache(maxsize=1)
+def _default_ssl_context() -> ssl.SSLContext:
+    """Verifying TLS context shared by all clients (loading the CA bundle takes ~8ms)."""
+    return httpx.create_ssl_context()
+
+
 def get_client(
     *,
     timeout: float = DEFAULT_TIMEOUT,
     verify: bool | None = None,
     follow_redirects: bool = True,
 ) -> httpx.Client:
-    """Build a configured httpx.Client. Caller is responsible for ``with`` lifecycle."""
+    """Build a configured httpx.Client. Caller is responsible for ``with`` lifecycle.
+
+    A client is thread-safe: share one across several downloads to reuse connections.
+    """
+    if verify is None:
+        verify = _verify_default()
     return httpx.Client(
         follow_redirects=follow_redirects,
         timeout=timeout,
-        verify=_verify_default() if verify is None else verify,
+        verify=_default_ssl_context() if verify else False,
     )
 
 
@@ -171,19 +185,42 @@ def get_json(
 _CHARSET_RE = re.compile(r"""charset=["']?([\w-]+)""", re.IGNORECASE)
 
 
+_KANA_RE = re.compile(r"[\u3041-\u3096\u30a1-\u30fa]")
+
+
+def _is_valid_codec(name: str) -> bool:
+    """Return True iff ``name`` resolves to a real Python codec."""
+    try:
+        codecs.lookup(name)
+        return True
+    except LookupError:
+        return False
+
+
 def _resolve_charset(content_type: str, body: bytes) -> str:
-    """Resolve the response charset: HTTP header first, then <meta>, else utf-8.
+    """Resolve the response charset: HTTP header first, then <meta>, then the bytes.
 
     httpx defaults ``response.encoding`` to utf-8 when the header omits a charset,
     which mojibakes legacy pages that declare their charset only in a ``<meta>``
-    tag (e.g. ISO-2022-JP). Honor the declared charset with standard precedence.
+    tag (e.g. ISO-2022-JP). Honor the declared charset with standard precedence, skipping
+    bogus names such as ``<meta charset="unicode">``. An undeclared body is utf-8 unless
+    it only decodes as Japanese cp932 text.
     """
-    m = _CHARSET_RE.search(content_type)
-    if m:
-        return m.group(1)
-    head = body[:2048].decode("latin-1", errors="replace")
-    m = _CHARSET_RE.search(head)
-    return m.group(1) if m else "utf-8"
+    head = body[:4096].decode("latin-1", errors="replace")
+    for source in (content_type, head):
+        m = _CHARSET_RE.search(source)
+        if m and _is_valid_codec(m.group(1)):
+            return m.group(1)
+    try:
+        body.decode("utf-8")
+    except UnicodeDecodeError:
+        try:
+            # Requiring kana keeps undeclared Latin-1 pages from turning into kanji.
+            if _KANA_RE.search(body.decode("cp932")):
+                return "cp932"
+        except UnicodeDecodeError:
+            pass
+    return "utf-8"
 
 
 def encode_url_path(url: str) -> str:
@@ -379,10 +416,7 @@ def get_html(
             return None
 
         charset = _resolve_charset(content_type, response.content)
-        try:
-            html = response.content.decode(charset, errors="replace")
-        except LookupError:
-            html = response.content.decode("utf-8", errors="replace")
+        html = response.content.decode(charset, errors="replace")
         if failures.is_mojibake(html):
             failures.record_failure(url, failures.MOJIBAKE, f"charset={charset}")
 
@@ -395,6 +429,9 @@ def get_html(
             js_html = get_html_with_js(url, timeout=timeout)
             return js_html if js_html else html
 
+        revalidate.note_validators(
+            url, response.headers.get("etag"), response.headers.get("last-modified")
+        )
         return html
     except httpx.HTTPStatusError as e:
         logger.error(redact(f"HTTP error {e.response.status_code} for {url}"))

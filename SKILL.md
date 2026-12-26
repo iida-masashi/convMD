@@ -55,7 +55,7 @@ URLやターゲットを見て以下の表で判断する。convMDはドメイ�
 - `--no-cache`: キャッシュ・差分スキップを無効化し常に再取得。
 - `--format {md,json,epub,pdf,docx,html}`: 既定md。epub/pdf/docx/htmlは要pandoc。
 - `--schema '<JSON>'`: `--ai-extract` 時に構造化データとして抽出したい項目を指定。
-- `--depth N`: 同一ドメインのリンクをBFSで辿って複数ページ取得（既定0=クロールなし）。
+- `--depth N`: 同一ドメインのリンクをBFSで辿って複数ページ取得（既定0=クロールなし）。`--crawl-limit`（既定200ページ）・`--crawl-delay 秒`・`--crawl-include`/`--crawl-exclude 正規表現` で範囲と間隔を調整。robots.txtに従う（`--ignore-robots`で無視）。
 - `--interval N`: N分ごとに繰り返し実行するデーモンモード（既定0=1回のみ）。
 - `--input-file urls.txt` / `--retry-failed`: 複数URL一括処理と失敗分の再試行（`--retry-failed`は同じ`--output-dir`を指定する必要あり）。失敗リスト `.convmd_failed.txt` には失敗分類（`http_403`/`http_404`/`timeout`/`mojibake`/`empty_extraction`等）が付く。
 - `--no-parallel-fallback`: Parallel MCPフォールバックを無効化（既定は有効。Parallelが429を返したらその実行中は自動停止）。

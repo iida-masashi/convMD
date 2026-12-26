@@ -53,7 +53,7 @@ The flow is **CLI → routing → parser → pipeline phases**. Three modules ca
 
 Each parser module exposes a `convert_<site>(url, output_dir, ...) -> Path | None` function that writes one or more `.md` files into `output_dir` and returns the primary path (or `None` for multi-file outputs). Parsers live in `parsers/media/` (publishing platforms, archives, audio) and `parsers/sns/` (social). Standard helpers:
 
-- `core/http.py` — **all** HTTP goes through here (`get_html`, `get_json`, `download_binary`). It centralizes the httpx client, `USER_AGENT`, timeouts, and TLS config. TLS verification is on by default; `CONVMD_INSECURE_SSL=1` disables it. Use `get_client` / `get_response` instead of constructing httpx clients elsewhere (exceptions: `core/parallel_fallback.py`, whose MCP JSON-RPC POSTs are not page fetches, and `integrations/obsidian_rest.py`, which needs `verify=False` for the Local REST API's self-signed cert).
+- `core/http.py` — **all** HTTP goes through here (`get_html`, `get_json`, `download_binary`). It centralizes the httpx client, `USER_AGENT`, timeouts, and TLS config. TLS verification is on by default; `CONVMD_INSECURE_SSL=1` disables it. Clients share one cached TLS context; pass one client through a set of downloads to reuse connections (`process_images`, IIIF, SpeakerDeck). Use `get_client` / `get_response` instead of constructing httpx clients elsewhere (exceptions: `core/parallel_fallback.py`, whose MCP JSON-RPC POSTs are not page fetches, and `integrations/obsidian_rest.py`, which needs `verify=False` for the Local REST API's self-signed cert).
 - `core/utils.py` — `generate_frontmatter(title, url, tags=...)` and `sanitize_filename(...)`. Use these for consistent YAML frontmatter and safe filenames.
 - `parsers/common.py` — `save_markdown(title, url, tags, body, output_dir, ...)` writes frontmatter + body via `unique_output_path`; prefer it for new parsers. `core/frontmatter.py` — `parse_frontmatter` / `read_frontmatter_scalar` are the only frontmatter readers (don't add regexes).
 - `core/download.py` — `process_images(body, base_url, output_dir)` for inlined image handling.
@@ -67,11 +67,17 @@ Each parser module exposes a `convert_<site>(url, output_dir, ...) -> Path | Non
 
 ### Gemini / cost
 
-All Gemini calls go through `core/gemini.py`, which resolves the key (`GEMINI_API_KEY` or `GOOGLE_API_KEY`), builds the client, strips code fences, and records token usage in a `UsageTracker`. Model names are constants in `constants.py` (`Models.GEMINI_PRO` = `gemini-3.1-pro-preview`, `Models.GEMINI_FLASH` = `gemini-3.8-flash`). The cost table in `pipeline._PRICE_USD_PER_1M_TOKENS` is keyed by those model strings — update both together if a model changes.
+All Gemini calls go through `core/gemini.py`, which resolves the key (`GEMINI_API_KEY` or `GOOGLE_API_KEY`), builds the client, strips code fences, and records token usage in a `UsageTracker`. Model names are constants in `constants.py` (`Models.GEMINI_PRO` = `gemini-3.1-pro-preview`, `Models.GEMINI_FLASH` = `gemini-3.8-flash`). The cost table in `pipeline._PRICE_USD_PER_1M_TOKENS` is keyed by those model strings — update both together if a model changes; a price change is an extra `(effective date, rates)` entry.
+
+`google.genai` takes ~0.5s to import, so `core/gemini.py` loads it lazily (module `__getattr__` keeps `gemini.genai` / `NO_AFC` / `LOW_THINKING` available and patchable). Don't import it, or `chromadb`, at the top of a module that `cli.py` reaches. The client retries 429/5xx with backoff because `transform_phase`/`link_phase` run in `--workers` threads.
 
 ### Cache & diff
 
-`core/cache.py` backs a SQLite db (`.convmd.db`) at the output root, storing a content hash per source. `diff_phase` skips downstream work when the hash is unchanged; with `--diff-only` it writes a `*_diff.md` (unified diff). Pipeline artifacts are recognized by suffix via `constants.Suffix` (`_transformed.md`, `_linked.md`, `_diff.md`, `executive_summary.md`) and excluded from the "new files" rescan.
+`core/cache.py` backs a SQLite db (`.convmd.db`) at the output root, storing a content hash per source. `diff_phase` skips downstream work when the hash is unchanged and the row's `processed_key` matches the requested AI steps (`record_ai_results` sets it only after `--transform`/`--auto-link` succeeded, so failures are retried); with `--diff-only` it writes a `*_diff.md` (unified diff). Pipeline artifacts are recognized by suffix via `constants.Suffix` (`_transformed.md`, `_linked.md`, `_diff.md`, `executive_summary.md`) and excluded from the "new files" rescan.
+
+`core/revalidate.py` stores the ETag/Last-Modified of single-article HTML pages in the same table (keyed by URL instead of path) and returns the existing file on a 304. An option that changes a URL's Markdown must be listed in `pipeline._OUTPUT_OPTIONS`, otherwise a 304 would hide the change.
+
+In a parallel batch, files are attributed to a target through `core/utils.track_outputs`, which sees only paths handed out by `unique_output_path` on the worker's own thread.
 
 ## Conventions
 

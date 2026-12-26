@@ -5,9 +5,10 @@ from __future__ import annotations
 import json
 import re
 import threading
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Iterator, Mapping, Sequence
 
 from convmd.core.frontmatter import read_frontmatter_scalar
 
@@ -131,6 +132,24 @@ _RESERVED_PATHS: dict[Path, str] = {}
 _RESERVED_SUBDIRS: dict[Path, str] = {}
 
 
+_TRACKING = threading.local()
+
+
+@contextmanager
+def track_outputs() -> Iterator[list[Path]]:
+    """Collect the paths ``unique_output_path`` hands out on this thread inside the block.
+
+    Lets a parallel batch tell which target wrote a file when its parser returns None.
+    """
+    previous = getattr(_TRACKING, "paths", None)
+    paths: list[Path] = []
+    _TRACKING.paths = paths
+    try:
+        yield paths
+    finally:
+        _TRACKING.paths = previous
+
+
 def unique_output_path(output_dir: Path, safe_title: str, source_url: str) -> Path:
     """Return ``output_dir/<safe_title>.md`` unless that file belongs to a different source.
 
@@ -156,6 +175,9 @@ def unique_output_path(output_dir: Path, safe_title: str, source_url: str) -> Pa
             candidate = output_dir / f"{safe_title}_{n}.md"
             n += 1
         _RESERVED_PATHS[candidate.resolve()] = source_url
+        tracked = getattr(_TRACKING, "paths", None)
+        if tracked is not None:
+            tracked.append(candidate)
         return candidate
 
 

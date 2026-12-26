@@ -10,9 +10,10 @@ def test_record_and_retrieve(tmp_path):
         etag='"abc"',
         last_modified="Mon, 01 Jan 2024 00:00:00 GMT",
     )
-    etag, lm = cache.get_validators(tmp_path, "https://example.com")
-    assert etag == '"abc"'
-    assert lm == "Mon, 01 Jan 2024 00:00:00 GMT"
+    page = cache.get_page(tmp_path, "https://example.com")
+    assert page is not None
+    assert page.etag == '"abc"'
+    assert page.last_modified == "Mon, 01 Jan 2024 00:00:00 GMT"
 
     h, body = cache.get_previous(tmp_path, "https://example.com")
     assert body == "hello"
@@ -26,6 +27,6 @@ def test_diff(tmp_path):
     assert "-b" in out and "+B" in out
 
 
-def test_get_validators_missing(tmp_path):
-    assert cache.get_validators(tmp_path, "missing") == (None, None)
+def test_lookups_missing(tmp_path):
+    assert cache.get_page(tmp_path, "missing") is None
     assert cache.get_previous(tmp_path, "missing") == (None, None)

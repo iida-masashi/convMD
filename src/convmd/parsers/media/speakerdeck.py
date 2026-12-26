@@ -8,8 +8,9 @@ from pathlib import Path
 
 from bs4 import BeautifulSoup
 
+from convmd.constants import DOWNLOAD_TIMEOUT
 from convmd.core import gemini
-from convmd.core.http import get_html
+from convmd.core.http import get_client, get_html
 from convmd.core.iiif import download_image
 from convmd.core.utils import generate_frontmatter, sanitize_filename, unique_output_subdir
 
@@ -65,19 +66,20 @@ def convert_speakerdeck(url: str, output_dir: Path) -> Path | None:
     ]
 
     do_ocr = gemini.is_configured()
-    for i, img_url in enumerate(slide_urls, start=1):
-        img_name = f"slide_{i:04d}.jpg"
-        img_path = image_dir / img_name
-        try:
-            download_image(img_url, img_path)
-        except Exception as e:
-            logger.warning(f"Failed to download slide {i}: {e}")
-            continue
-        body_parts.append(f"\n## Slide {i}\n\n![[images/{img_name}]]\n\n")
-        if do_ocr:
-            text = gemini.transcribe_image(img_path)
-            if text:
-                body_parts.append("> " + text.replace("\n", "\n> ") + "\n\n")
+    with get_client(timeout=DOWNLOAD_TIMEOUT) as client:
+        for i, img_url in enumerate(slide_urls, start=1):
+            img_name = f"slide_{i:04d}.jpg"
+            img_path = image_dir / img_name
+            try:
+                download_image(img_url, img_path, client)
+            except Exception as e:
+                logger.warning(f"Failed to download slide {i}: {e}")
+                continue
+            body_parts.append(f"\n## Slide {i}\n\n![[images/{img_name}]]\n\n")
+            if do_ocr:
+                text = gemini.transcribe_image(img_path)
+                if text:
+                    body_parts.append("> " + text.replace("\n", "\n> ") + "\n\n")
 
     md_path = deck_dir / f"{deck_dir.name}.md"
     md_path.write_text("".join(body_parts), encoding="utf-8")

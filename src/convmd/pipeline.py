@@ -2,17 +2,23 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import shutil
-import threading
 import time
+from datetime import date
 from pathlib import Path
+from typing import TYPE_CHECKING, Callable
 
 from convmd.cli_args import RunConfig
 from convmd.constants import Suffix
 from convmd.core import cache, gemini
 from convmd.core.transform import transform_markdown_with_gemini
 from convmd.integrations.notebooklm import upload_to_notebooklm
+
+if TYPE_CHECKING:
+    from convmd.core.batch import BatchProgress
 
 logger = logging.getLogger(__name__)
 
@@ -70,10 +76,32 @@ def _convert_local_file(
     )
 
 
+# Options that change what a URL converts to; a cached page only stands in for a run with
+# the same values.
+_OUTPUT_OPTIONS = (
+    "bilingual", "ocr", "ai_extract", "schema", "render_js", "origin_line",
+    "pdf_engine", "pages", "evidence_theme", "evidence_auto",
+)  # fmt: skip
+
+
+def _fingerprint(values: dict[str, object]) -> str:
+    return hashlib.sha256(json.dumps(values, sort_keys=True, default=str).encode()).hexdigest()
+
+
 def _convert_url(target_str: str, output_dir: Path, cfg: RunConfig | None) -> Path | None:
     """Dispatch a URL target, then optionally route the result into the evidence folder."""
     logger.info(f"Analyzing URL: {target_str}")
-    from convmd.routing import dispatch_url
+    from convmd.core import revalidate
+    from convmd.routing import dispatch_url, is_single_html_page
+
+    settings = _fingerprint({name: getattr(cfg, name, None) for name in _OUTPUT_OPTIONS})
+    revalidates = cfg is not None and not cfg.no_cache and is_single_html_page(target_str)
+    if revalidates:
+        unchanged = revalidate.unchanged_output(target_str, output_dir, settings)
+        if unchanged is not None:
+            logger.info(f"Not modified since the last run, keeping {unchanged.name}: {target_str}")
+            return unchanged
+        revalidate.pop_validators(target_str)
 
     # Return Path when a real parser produced one; return None when dispatch_url
     # is a mock (preserving test_process_target_url_routes_to_dispatch) or multi-file.
@@ -90,7 +118,11 @@ def _convert_url(target_str: str, output_dir: Path, cfg: RunConfig | None) -> Pa
             theme=getattr(cfg, "evidence_theme", None),
             auto=getattr(cfg, "evidence_auto", False),
         )
-    return res if isinstance(res, Path) else None
+    if not isinstance(res, Path):
+        return None
+    if revalidates:
+        revalidate.remember_page(target_str, output_dir, settings, res)
+    return res
 
 
 def process_target(
@@ -152,32 +184,28 @@ def _add_snapshot_changes(
 
 
 def _process_single_batch_target(
-    target: str, cfg: RunConfig, snapshot_lock: threading.Lock
+    target: str, cfg: RunConfig, *, exclusive: bool = True
 ) -> tuple[str, list[Path], bool]:
-    """Process one batch target and return ``(target, produced_files, succeeded)``."""
-    from convmd.routing import dispatch_url
+    """Process one batch target and return ``(target, produced_files, succeeded)``.
 
-    target_path = Path(target)
-    # When dispatch_url is patched with a mock in tests (which may write to output_dir
-    # via side_effect and return None), serialize snapshot diffing so parallel workers
-    # never claim each other's unattributed mock file.
-    serialize_snapshot = hasattr(dispatch_url, "_mock_name") or hasattr(
-        process_target, "_mock_name"
-    )
-    if serialize_snapshot:
-        with snapshot_lock:
-            before = _md_snapshot(cfg.output_dir)
-            p = process_target(target, target_path, cfg.output_dir, cfg)
-            produced = _collect_produced(p)
+    Parsers that write several files return a directory or None. When this is the only
+    target running (``exclusive``), their files are found by comparing the output directory
+    before and after. In parallel that would also pick up other targets' files and hide
+    failures, so only the paths handed out to this thread count.
+    """
+    from convmd.core.utils import track_outputs
+
+    before = _md_snapshot(cfg.output_dir) if exclusive else {}
+    with track_outputs() as tracked:
+        p = process_target(target, Path(target), cfg.output_dir, cfg)
+    produced = _collect_produced(p)
+    if not produced or (isinstance(p, Path) and p.is_dir()):
+        if exclusive:
             _add_snapshot_changes(produced, before, cfg.output_dir)
-    else:
-        with snapshot_lock:
-            before = _md_snapshot(cfg.output_dir)
-        p = process_target(target, target_path, cfg.output_dir, cfg)
-        produced = _collect_produced(p)
-        if not produced or (isinstance(p, Path) and p.is_dir()):
-            with snapshot_lock:
-                _add_snapshot_changes(produced, before, cfg.output_dir)
+        else:
+            produced.extend(
+                f for f in dict.fromkeys(tracked) if f.is_file() and f not in produced
+            )
 
     if not produced:
         logger.warning(f"No output produced for '{target}'; marking as failed.")
@@ -185,45 +213,33 @@ def _process_single_batch_target(
     return target, produced, True
 
 
-def _process_batch(targets: list[str], cfg: RunConfig) -> tuple[list[Path], list[str]]:
+def _process_batch(
+    targets: list[str], cfg: RunConfig, progress: BatchProgress | None = None
+) -> tuple[list[Path], list[str]]:
     """Process each target, tracking which ones produced no new output file.
 
     When ``cfg.workers > 1`` and multiple targets are provided, targets are
     dispatched across a ``ThreadPoolExecutor``.
     """
-    import threading
     from concurrent.futures import ThreadPoolExecutor
 
-    results: list[Path] = []
-    failed: list[str] = []
     workers = max(1, getattr(cfg, "workers", 4))
-    snapshot_lock = threading.Lock()
+    exclusive = workers <= 1 or len(targets) <= 1
 
-    if workers <= 1 or len(targets) <= 1:
-        for target in targets:
-            _, produced, ok = _process_single_batch_target(target, cfg, snapshot_lock)
-            for f in produced:
-                if f not in results:
-                    results.append(f)
-            if not ok:
-                failed.append(target)
-        return results, failed
+    def run(target: str) -> tuple[str, list[Path], bool]:
+        outcome = _process_single_batch_target(target, cfg, exclusive=exclusive)
+        if progress is not None:
+            progress.finished(target, outcome[1])
+        return outcome
 
-    with ThreadPoolExecutor(max_workers=workers) as executor:
-        outcomes = list(
-            executor.map(
-                lambda t: _process_single_batch_target(t, cfg, snapshot_lock),
-                targets,
-            )
-        )
+    if exclusive:
+        outcomes = [run(target) for target in targets]
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            outcomes = list(executor.map(run, targets))
 
-    for target, produced, ok in outcomes:
-        for f in produced:
-            if f not in results:
-                results.append(f)
-        if not ok:
-            failed.append(target)
-    return results, failed
+    results = list(dict.fromkeys(f for _, produced, _ in outcomes for f in produced))
+    return results, [target for target, _, ok in outcomes if not ok]
 
 
 def _postprocess_outputs(files: list[Path], cfg: RunConfig) -> None:
@@ -239,18 +255,30 @@ def _postprocess_outputs(files: list[Path], cfg: RunConfig) -> None:
 
 def _extract_batch(cfg: RunConfig) -> list[Path]:
     """--input-file / --retry-failed: process a list of targets, record failures."""
-    from convmd.core.batch import read_failed_targets, read_targets_file, write_failed_targets
+    from convmd.core.batch import (
+        BatchProgress,
+        read_converted,
+        read_failed_targets,
+        read_targets_file,
+        write_failed_targets,
+    )
 
     if cfg.retry_failed and cfg.input_file:
         logger.warning("Both --input-file and --retry-failed given; using --retry-failed.")
 
+    converted: dict[str, list[Path]] = {}
     if cfg.retry_failed:
         targets = read_failed_targets(cfg.output_dir)
+        converted = read_converted(cfg.output_dir)
+        if converted:
+            logger.info(f"Resuming: {len(converted)} targets were already converted.")
     else:
         assert cfg.input_file is not None  # guaranteed by the caller's branch condition
         targets = read_targets_file(cfg.input_file)
     logger.info(f"Batch mode: processing {len(targets)} targets.")
-    results, failed = _process_batch(targets, cfg)
+    progress = BatchProgress(cfg.output_dir, targets, converted)
+    results, failed = _process_batch([t for t in targets if t not in converted], cfg, progress)
+    results = [f for files in converted.values() for f in files] + results
     write_failed_targets(cfg.output_dir, failed)
     if failed:
         logger.warning(
@@ -262,12 +290,22 @@ def _extract_batch(cfg: RunConfig) -> list[Path]:
     return batch_md
 
 
-def _process_many(items: list[tuple[str, Path]], cfg: RunConfig, workers: int) -> list[Path]:
-    """Run ``process_target`` over (target, path) pairs, in parallel when worthwhile."""
+def _process_many(
+    items: list[tuple[str, Path]], cfg: RunConfig, workers: int, *, delay: float = 0.0
+) -> list[Path]:
+    """Run ``process_target`` over (target, path) pairs, in parallel when worthwhile.
+
+    ``delay`` is the minimum number of seconds between the start of two targets.
+    """
     from concurrent.futures import ThreadPoolExecutor
+
+    from convmd.core.crawler import StartGate
+
+    gate = StartGate(delay)
 
     def run(item: tuple[str, Path]) -> Path | None:
         target, path = item
+        gate.wait()
         return process_target(target, path, cfg.output_dir, cfg)
 
     if workers <= 1 or len(items) <= 1:
@@ -297,10 +335,19 @@ def _extract_targets(cfg: RunConfig) -> list[Path]:
         logger.info(
             f"Depth > 0 specified. Crawling URLs from {cfg.target} up to depth {cfg.depth}..."
         )
-        from convmd.core.crawler import crawl_urls
+        from convmd.core.crawler import CrawlPolicy, crawl_urls
 
-        crawled = crawl_urls(cfg.target, cfg.depth)
-        return _process_many([(url, Path(url)) for url in crawled], cfg, workers)
+        policy = CrawlPolicy(
+            limit=cfg.crawl_limit,
+            delay=cfg.crawl_delay,
+            include=cfg.crawl_include,
+            exclude=cfg.crawl_exclude,
+            respect_robots=cfg.respect_robots,
+        )
+        crawled = crawl_urls(cfg.target, cfg.depth, policy)
+        return _process_many(
+            [(url, Path(url)) for url in crawled], cfg, workers, delay=policy.delay
+        )
 
     return _process_many([(cfg.target, target_path)], cfg, workers)
 
@@ -325,14 +372,26 @@ def extract_phase(cfg: RunConfig, start_time: float) -> list[Path]:
     return new_md
 
 
+def _map_files(
+    func: Callable[[Path], Path | None], files: list[Path], cfg: RunConfig
+) -> list[Path]:
+    """Apply an AI step to every file in parallel, keeping order; failures keep the input."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    workers = max(1, getattr(cfg, "workers", 4))
+    if workers <= 1 or len(files) <= 1:
+        outputs = [func(f) for f in files]
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            outputs = list(executor.map(func, files))
+    return [out if out else f for f, out in zip(files, outputs, strict=True)]
+
+
 def transform_phase(files: list[Path], cfg: RunConfig) -> list[Path]:
-    if not cfg.transform:
+    instruction = cfg.transform
+    if not instruction:
         return list(files)
-    out: list[Path] = []
-    for md_file in files:
-        transformed = transform_markdown_with_gemini(md_file, cfg.transform)
-        out.append(transformed if transformed else md_file)
-    return out
+    return _map_files(lambda f: transform_markdown_with_gemini(f, instruction), files, cfg)
 
 
 def link_phase(files: list[Path], cfg: RunConfig) -> list[Path]:
@@ -346,20 +405,17 @@ def link_phase(files: list[Path], cfg: RunConfig) -> list[Path]:
         from convmd.integrations.vault_tags import scan_vault_tags
 
         existing_tags = scan_vault_tags(vault)
-    out: list[Path] = []
-    for md_file in files:
-        kwargs: dict[str, object] = {
-            "vault_path": vault,
-            "tag_similarity_cutoff": cfg.tag_similarity_cutoff,
-        }
-        if existing_tags is not None:
-            kwargs["existing_vault_tags"] = existing_tags
-        linked = apply_obsidian_links(
-            md_file,
-            **kwargs,  # type: ignore[arg-type]
-        )
-        out.append(linked if linked else md_file)
-    return out
+    kwargs: dict[str, object] = {
+        "vault_path": vault,
+        "tag_similarity_cutoff": cfg.tag_similarity_cutoff,
+    }
+    if existing_tags is not None:
+        kwargs["existing_vault_tags"] = existing_tags
+    return _map_files(
+        lambda f: apply_obsidian_links(f, **kwargs),  # type: ignore[arg-type]
+        files,
+        cfg,
+    )
 
 
 def summary_phase(files: list[Path], cfg: RunConfig) -> Path | None:
@@ -378,6 +434,8 @@ def embed_phase(files: list[Path], cfg: RunConfig) -> None:
     """Upsert generated markdown files into ChromaDB for semantic search."""
     if cfg.no_cache:
         return  # --no-cache: leave no .chroma_db behind in the output directory
+    if not gemini.is_configured():
+        return  # no embeddings without a key; don't load chromadb or create its database
     valid_files = [f for f in files if f.exists() and not f.name.endswith(Suffix.DIFF)]
     if not valid_files:
         return
@@ -469,13 +527,56 @@ def dispatch_phase(files: list[Path], summary_path: Path | None, cfg: RunConfig)
         _open_in_obsidian(cfg)
 
 
+def _processing_key(cfg: RunConfig) -> str:
+    """Identify the AI steps a file goes through; empty when there are none."""
+    if not (cfg.transform or cfg.auto_link):
+        return ""
+    return _fingerprint({"transform": cfg.transform, "auto_link": cfg.auto_link})
+
+
+def _needs_processing(cfg: RunConfig, path: Path) -> bool:
+    """True if an unchanged file still lacks the AI steps requested by ``cfg``."""
+    expected = _processing_key(cfg)
+    if not expected:
+        return False
+    # None: recorded by a version that did not track this; assume it was processed.
+    return cache.get_processed_key(cfg.output_dir, str(path)) not in (None, expected)
+
+
+def record_ai_results(
+    sources: list[Path], transformed: list[Path], linked: list[Path], cfg: RunConfig
+) -> list[Path]:
+    """Remember which files completed the AI steps, and return the files to pass on.
+
+    A file whose AI step failed stays marked and is tried again on the next run. Its
+    unprocessed text is passed on the first time only: repeating that on every retry would
+    export the same page to Notion etc. again and again.
+    """
+    key = _processing_key(cfg)
+    if not key or cfg.no_cache:
+        return linked
+    keep: list[Path] = []
+    for source, mid, final in zip(sources, transformed, linked, strict=True):
+        failed = bool(cfg.transform and mid == source) or bool(cfg.auto_link and final == mid)
+        if not failed:
+            cache.set_processed_key(cfg.output_dir, str(source), key)
+        elif cache.get_processed_key(cfg.output_dir, str(source)) == cache.RETRY:
+            logger.warning(f"AI processing of {source.name} failed again; will retry next run.")
+            continue
+        else:
+            logger.warning(f"AI processing of {source.name} failed; will retry next run.")
+        keep.append(final)
+    return keep
+
+
 def diff_phase(files: list[Path], cfg: RunConfig) -> list[Path]:
     """Compare each newly-generated Markdown body against the cached previous version.
 
     For each changed file:
       * always record the new body in the cache
       * if cfg.diff_only is True, write a sibling ``*_diff.md`` containing the unified diff
-    Files whose content hash matches the previous version are skipped silently.
+    Files whose content hash matches the previous version are skipped, unless their AI steps
+    failed last time or a different ``--transform`` / ``--auto-link`` is requested now.
     """
     if cfg.no_cache:
         return list(files)
@@ -491,6 +592,10 @@ def diff_phase(files: list[Path], cfg: RunConfig) -> list[Path]:
         prev_hash, prev_body = cache.get_previous(cfg.output_dir, str(path))
         new_hash = cache.hash_text(body)
         if prev_hash == new_hash:
+            if _needs_processing(cfg, path):
+                cache.set_processed_key(cfg.output_dir, str(path), cache.RETRY)
+                survivors.append(path)
+                continue
             logger.info(f"No content change for {path.name}; skipping downstream.")
             continue
 
@@ -509,6 +614,7 @@ def diff_phase(files: list[Path], cfg: RunConfig) -> list[Path]:
             output_path=path,
             etag=None,
             last_modified=None,
+            processed_key=cache.PENDING if _processing_key(cfg) else "",
         )
         survivors.append(path)
     return survivors
@@ -540,8 +646,9 @@ def run_once(cfg: RunConfig) -> bool:
     files = extract_phase(cfg, start_time)
     ok = not _extraction_failed(cfg, files)
     files = diff_phase(files, cfg) if not cfg.no_cache else files
-    files = transform_phase(files, cfg)
-    files = link_phase(files, cfg)
+    transformed = transform_phase(files, cfg)
+    linked = link_phase(transformed, cfg)
+    files = record_ai_results(files, transformed, linked, cfg)
     files_with_summary = list(files)
     summary_path = summary_phase(files, cfg)
     if summary_path:
@@ -607,10 +714,21 @@ def run_pipeline(cfg: RunConfig) -> bool:
     return ok
 
 
-_PRICE_USD_PER_1M_TOKENS = {
-    "gemini-3.1-pro-preview": (2.00, 12.00),  # prompts <=200k tokens; (4.00, 18.00) above
-    "gemini-3.8-flash": (0.75, 3.75),  # rises to (1.50, 7.50) on 2027-01-01
+# model: [(effective from, (input, output)), ...] in chronological order
+_PRICE_USD_PER_1M_TOKENS: dict[str, list[tuple[date, tuple[float, float]]]] = {
+    # prompts <=200k tokens; (4.00, 18.00) above
+    "gemini-3.1-pro-preview": [(date.min, (2.00, 12.00))],
+    "gemini-3.8-flash": [(date.min, (0.75, 3.75)), (date(2027, 1, 1), (1.50, 7.50))],
 }
+
+
+def _price_for(model: str, day: date) -> tuple[float, float]:
+    """USD per 1M (input, output) tokens in force on ``day``; zero for unknown models."""
+    price = (0.0, 0.0)
+    for effective_from, rates in _PRICE_USD_PER_1M_TOKENS.get(model, []):
+        if effective_from <= day:
+            price = rates
+    return price
 
 
 def _print_cost_summary() -> None:
@@ -618,7 +736,7 @@ def _print_cost_summary() -> None:
     total = 0.0
     print("\n[Cost]")
     for model, usage in tracker.by_model.items():
-        in_rate, out_rate = _PRICE_USD_PER_1M_TOKENS.get(model, (0.0, 0.0))
+        in_rate, out_rate = _price_for(model, date.today())
         cost = (usage.input_tokens * in_rate + usage.output_tokens * out_rate) / 1_000_000
         total += cost
         print(

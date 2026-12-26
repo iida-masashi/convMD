@@ -7,6 +7,7 @@ import pytest
 
 from convmd import pipeline
 from convmd.cli_args import RunConfig
+from convmd.core.utils import unique_output_path
 
 
 def _cfg(target, output_dir, **overrides) -> RunConfig:
@@ -138,7 +139,7 @@ def test_extract_phase_input_file_marks_failed_targets(tmp_path):
 
     def side(target_url, *_a, **_k):
         if "good" in target_url:
-            (outdir / "good.md").write_text("body", encoding="utf-8")
+            unique_output_path(outdir, "good", target_url).write_text("body", encoding="utf-8")
         # dead.example produces nothing, simulating a silently-swallowed failure
 
     cfg = _cfg("unused", outdir, input_file=input_file)

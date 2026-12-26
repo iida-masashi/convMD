@@ -60,9 +60,11 @@ URLやファイルパスを引数に渡すだけで、システムが自動的�
 
 ### 🔁 差分追跡・コスト可視化・全文検索・並列実行・MCPサーバー
 - HTTP取得は一時的なエラー（タイムアウト・接続エラー・429/5xx）を自動的にリトライ（指数バックオフ、最大3回再試行）。永続的なエラー（404等）は即座に失敗として扱われます。
-- `--workers <N>`（既定 `4`）により、バッチ処理（`--input-file`）・ディレクトリ一括変換・同一ドメインクロール・記事内インライン画像ダウンロード・IIIF 連番画像ダウンロード＆OCR をマルチスレッドで並列実行します。
+- `--workers <N>`（既定 `4`）により、バッチ処理（`--input-file`）・ディレクトリ一括変換・同一ドメインクロール・記事内インライン画像ダウンロード・IIIF 連番画像ダウンロード＆OCR、`--transform`・`--auto-link` をマルチスレッドで並列実行します。
 - 出力ディレクトリ配下に SQLite (`.convmd.db`) を持ち、URL ごとの本文ハッシュをキャッシュ。同一 URL を再取得した際に内容が変わっていなければスキップ。
 - `--diff-only` 指定時は、変化があった場合のみ `*_diff.md` を別途生成（unified diff 形式）。
+- **未更新ページの再取得を省略**: 単一記事のHTMLページは、サーバーが返した ETag / Last-Modified を記録し、次回は条件付きリクエストで確認します。未更新（304）なら既存の Markdown をそのまま使います。出力を編集・削除した場合や変換オプションを変えた場合は再取得します。
+- **AI処理の再試行**: `--transform` / `--auto-link` が失敗したファイルは、内容が同じでも次回の実行で再試行します。指示文を変えた場合も再処理します。
 - 実行末尾に Gemini API のトークン使用量と概算コストを表示（`--no-cost` で抑止可）。
 - `convmd find "<キーワード>"` で既存の出力フォルダ配下を全文検索（ripgrep があれば自動使用）。`--semantic` 指定時は ChromaDB + Gemini Embedding（最大100チャンク単位のバッチリクエスト対応）で意味検索を実行。
 - `convmd mcp` で **Model Context Protocol (MCP) サーバー**を起動し、Claude Desktop・Cursor・Antigravity 等のAIエージェントに `convert_target` / `search_markdown` ツールを公開。
@@ -300,6 +302,8 @@ uv run python -m convmd.cli --input-file urls.txt --output-dir ./output --worker
 
 処理後、何も出力を生成できなかったターゲットは `<output-dir>/.convmd_failed.txt` に `URL<TAB>失敗分類<TAB>詳細` 形式で記録されます（分類は `http_403`・`http_404`・`timeout`・`mojibake`・`empty_extraction` 等）。次回は `--retry-failed` を指定すると、その失敗リストだけを再処理します（**同じ `--output-dir` を指定する必要があります**）。全て成功すればファイルは自動的に削除されます。
 
+処理が途中で中断された場合も `--retry-failed` で再開できます。実行中のリストには、未処理のターゲットが `pending`、変換済みのターゲットが `converted`（出力ファイルのパスつき）として残り、変換済みのものは再取得せずに後段の処理へ渡します。
+
 ```bash
 uv run python -m convmd.cli --retry-failed --output-dir ./output
 ```
@@ -326,7 +330,13 @@ EDINET API には会社別の検索がないため、日次の提出書類一覧
 
 ```bash
 uv run python -m convmd.cli https://example.com/blog --depth 2
+uv run python -m convmd.cli https://example.com/ --depth 2 --crawl-include "/docs/" --crawl-exclude "\.zip$" --crawl-delay 1
 ```
+
+- `--crawl-limit <N>`: 変換する最大ページ数（既定 `200`、`0` で無制限）。上限に達すると警告を表示します。
+- `--crawl-delay <秒>`: ページ取得の最小間隔（既定 `0`）。robots.txt の `Crawl-delay` の方が長ければそちらに従います（最大30秒）。
+- `--crawl-include <正規表現>` / `--crawl-exclude <正規表現>`: たどるリンクを URL で絞り込みます（開始URLは常に対象）。
+- `--ignore-robots`: 既定では robots.txt が禁止するリンクをたどりません。この指定で無視します（YAML では `respect_robots: false`）。
 
 ### 定期実行・デーモンモード (`--interval`)
 `--interval` に分数を指定すると、同じ処理を指定間隔で繰り返し実行し続けます（既定は `0` で1回のみ実行）。
@@ -336,7 +346,7 @@ uv run python -m convmd.cli https://example.com/news --interval 30   # 30分ご�
 ```
 
 ### その他の実行オプション
-- `--workers <N>`: バッチ変換・ディレクトリ処理・インライン画像ダウンロード・IIIF連番OCRの並列ワーカー数（既定 `4`）。
+- `--workers <N>`: バッチ変換・ディレクトリ処理・インライン画像ダウンロード・IIIF連番OCR・AI変換の並列ワーカー数（既定 `4`）。
 - `--notebooklm <ノートブックID>`: 変換した Markdown を NotebookLM のソースとして追加します（`uv sync --extra notebooklm` と `notebooklm login` が必要）。
 - `--open-obsidian`: 処理完了後、`--obsidian-vault` で指定したVaultをObsidian URIスキーム（`obsidian://open?vault=<Vault名>`）で開きます。`--obsidian-vault` 未指定の場合は警告を表示します。
 - `--no-cache`: `.convmd.db` によるキャッシュ・差分スキップを無効化し、常に再取得・再処理します。出力先に `.convmd.db` と `.chroma_db`（埋め込み）を作りません。
