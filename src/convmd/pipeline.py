@@ -61,7 +61,7 @@ def _convert_local_file(
         output_dir,
         source_url=cfg.source_url if cfg else None,
         ocr=cfg.ocr if cfg else False,
-        ocr_engine=getattr(cfg, "ocr_engine", "gemini") if cfg else "gemini",
+        ocr_engine=getattr(cfg, "ocr_engine", "ndlocr-lite") if cfg else "ndlocr-lite",
         ocr_model=getattr(cfg, "ocr_model", None) if cfg else None,
     )
     if local is not NOT_HANDLED:
@@ -74,7 +74,7 @@ def _convert_local_file(
         output_dir,
         ai_extract=cfg.ai_extract if cfg else False,
         ocr=cfg.ocr if cfg else False,
-        ocr_engine=getattr(cfg, "ocr_engine", "gemini") if cfg else "gemini",
+        ocr_engine=getattr(cfg, "ocr_engine", "ndlocr-lite") if cfg else "ndlocr-lite",
         ocr_model=getattr(cfg, "ocr_model", None) if cfg else None,
         schema=cfg.schema if cfg else None,
         source_url=cfg.source_url if cfg else None,
@@ -441,6 +441,10 @@ def embed_phase(files: list[Path], cfg: RunConfig) -> None:
     """Upsert generated markdown files into ChromaDB for semantic search."""
     if cfg.no_cache:
         return  # --no-cache: leave no .chroma_db behind in the output directory
+    import os
+
+    if os.environ.get("CONVMD_EMBED") != "1":
+        return  # Gemini embeddings are paid-service use: explicit opt-in only
     if not gemini.is_configured():
         return  # no embeddings without a key; don't load chromadb or create its database
     valid_files = [f for f in files if f.exists() and not f.name.endswith(Suffix.DIFF)]

@@ -1,7 +1,7 @@
 """Local historical-script OCR via Kraken, no Gemini/API key.
 
 Optional feature: nothing here is installed by default. Install with
-``pip install "convmd[kraken]"`` (pulls torch etc.), or point
+``pip install "convmd-cli[kraken]"`` (pulls torch etc.), or point
 ``$CONVMD_KRAKEN_CMD`` at a ``kraken`` executable from a dedicated venv.
 
 A recognition model must be chosen explicitly (``--ocr-model``); models are
@@ -41,7 +41,7 @@ MODEL_ALIASES: dict[str, str] = {
 _DOI_RE = re.compile(r"^10\.5281/zenodo\.(\d+)$")
 
 INSTALL_HINT = (
-    "Kraken is not available; install the optional extra convmd[kraken] "
+    "Kraken is not available; install the optional extra convmd-cli[kraken] "
     "(e.g. `uv sync --extra kraken`) or set CONVMD_KRAKEN_CMD to a kraken "
     "executable, and choose a model with --ocr-model "
     "(catmus-medieval / german_print / DOI / .mlmodel path)"

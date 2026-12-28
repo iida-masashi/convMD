@@ -170,7 +170,7 @@ def test_parallel_429_disables_fallback():
 
 
 def test_routing_parallel_fallback_on_empty(tmp_path):
-    cfg = RunConfig(target="x", output_dir=tmp_path)
+    cfg = RunConfig(target="x", output_dir=tmp_path, parallel_fallback=True)
     parallel_out = tmp_path / "parallel.md"
     parallel_out.write_text("x" * 200, encoding="utf-8")
     with (
@@ -355,5 +355,5 @@ def test_cli_flags(tmp_path):
     assert cfg.evidence_theme == "sources/edi"
     args = parser.parse_args(["https://example.com/a", "--evidence-auto"])
     cfg = to_run_config(args, tmp_path)
-    assert cfg.parallel_fallback is True
+    assert cfg.parallel_fallback is False  # opt-in only
     assert cfg.evidence_auto is True

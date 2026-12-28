@@ -41,6 +41,8 @@ def convert_kokusho(
     bilingual: bool = False,
     ocr: bool = False,
     workers: int = 4,
+    ocr_engine: str = "ndlocr-lite",
+    ocr_model: str | None = None,
 ) -> Path | None:
     """Fetch a Kokusho biblio entry plus IIIF images (and optional OCR/translation)."""
     parts = [p for p in url.strip("/").split("/") if p]
@@ -86,6 +88,8 @@ def convert_kokusho(
         ocr_prompt=_OCR_PROMPT if effective_ocr else None,
         secondary_prompt=_BILINGUAL_PROMPT if bilingual else None,
         max_workers=workers,
+        ocr_engine=ocr_engine,
+        ocr_model=ocr_model,
     )
 
     frontmatter = generate_frontmatter(

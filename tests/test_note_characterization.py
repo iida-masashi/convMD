@@ -37,6 +37,7 @@ def test_paid_limited_full(tmp_path: Path) -> None:
         '---\ntitle: "Title/A"\nsource: "https://note.com/u1/n/nabc"\ncreated_at: "T"\n'
         'tags:\n  - "sns"\n  - "note"\n  - "AI"\nauthor: "Nick"\n'
         'published_at: "2024-05-06T10:00:00+09:00"\ncover: "http://img/x.png"\n'
+        'schema_version: 1\nconvmd_version: "0.1.0"\nextraction: "direct"\n''evidence_type: "unspecified"\nquality_score: null\nquality_flags: []\n''ocr_engine: null\nexternal_service: null\npaid_service_used: false\n'
         'note_key: "nabc"\nnote_urlname: "u1"\nnote_price: 300\nnote_limited: true\n---\n\n'
         "> 有料・限定公開記事のため、取得できたのは無料公開部分のみの可能性があります。\n\nHello"
     )
@@ -48,7 +49,9 @@ def test_minimal_no_author_no_date(tmp_path: Path) -> None:
     assert p is not None and p.name == "TitleA.md"
     assert _read(p) == (
         '---\ntitle: "Title/A"\nsource: "https://note.com/n/nabc"\ncreated_at: "T"\n'
-        'tags:\n  - "sns"\n  - "note"\nnote_key: "nabc"\n---\n\nHello'
+        'tags:\n  - "sns"\n  - "note"\n'
+        'schema_version: 1\nconvmd_version: "0.1.0"\nextraction: "direct"\n''evidence_type: "unspecified"\nquality_score: null\nquality_flags: []\n''ocr_engine: null\nexternal_service: null\npaid_service_used: false\n'
+        'note_key: "nabc"\n---\n\nHello'
     )
 
 
@@ -59,6 +62,7 @@ def test_urlname_argument_builds_url_and_author(tmp_path: Path) -> None:
         '---\ntitle: "Title/A"\nsource: "https://note.com/zz/n/nabc"\ncreated_at: "T"\n'
         'tags:\n  - "sns"\n  - "note"\n  - "AI"\nauthor: "zz"\n'
         'published_at: "2024-05-06T10:00:00+09:00"\ncover: "http://img/x.png"\n'
+        'schema_version: 1\nconvmd_version: "0.1.0"\nextraction: "direct"\n''evidence_type: "unspecified"\nquality_score: null\nquality_flags: []\n''ocr_engine: null\nexternal_service: null\npaid_service_used: false\n'
         'note_key: "nabc"\nnote_urlname: "zz"\n---\n\nHello'
     )
 

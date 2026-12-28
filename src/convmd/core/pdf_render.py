@@ -57,7 +57,7 @@ def render_pdf_pages(
         if not python or python == sys.executable:
             logger.warning(
                 "pypdfium2 is not available; install the OCR extra "
-                "(convmd[ndl-koten] or convmd[kraken]) to render PDF pages"
+                "(convmd-cli[ndl-koten] or convmd-cli[kraken]) to render PDF pages"
             )
             return None
 

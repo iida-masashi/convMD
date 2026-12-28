@@ -25,7 +25,7 @@ def test_process_iiif_manifest_success(mock_transcribe, mock_download, mock_get,
     manifest_url = "http://example.com/manifest.json"
 
     markdown_result = process_iiif_manifest(
-        manifest_url, image_dir, ocr_prompt="Transcribe text"
+        manifest_url, image_dir, ocr_prompt="Transcribe text", ocr_engine="gemini"
     )
 
     assert "![[images/page_0001.jpg]]" in markdown_result
@@ -105,7 +105,7 @@ def test_process_iiif_manifest_preserves_page_order_in_parallel(
         "http://example.com/manifest.json",
         image_dir,
         ocr_prompt="Transcribe text",
-        max_workers=3,
+        max_workers=3, ocr_engine="gemini",
     )
 
     p1 = markdown_result.index("![[images/page_0001.jpg]]")

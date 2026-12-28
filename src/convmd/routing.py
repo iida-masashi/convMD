@@ -262,21 +262,21 @@ def _build_routes() -> list[tuple[Predicate, Handler]]:
             "convmd.parsers.media.kokusho",
             "convert_kokusho",
             "Detected Kokusho Database URL. Processing...",
-            pass_cfg_kwargs=("bilingual", "ocr", "workers"),
+            pass_cfg_kwargs=("bilingual", "ocr", "workers", "ocr_engine", "ocr_model"),
         ),
         _route(
             _has_domain("digital.archives.go.jp"),
             "convmd.parsers.media.naj",
             "convert_naj",
             "Detected National Archives of Japan URL. Processing...",
-            pass_cfg_kwargs=("bilingual", "ocr", "workers"),
+            pass_cfg_kwargs=("bilingual", "ocr", "workers", "ocr_engine", "ocr_model"),
         ),
         _route(
             _has_domain("dl.ndl.go.jp"),
             "convmd.parsers.media.ndl",
             "convert_ndl",
             "Detected NDL Digital Collection URL. Processing...",
-            pass_cfg_kwargs=("bilingual", "ocr", "workers"),
+            pass_cfg_kwargs=("bilingual", "ocr", "workers", "ocr_engine", "ocr_model"),
         ),
         _route(
             _has_domain("bsky.app"),
@@ -343,6 +343,7 @@ def _build_routes() -> list[tuple[Predicate, Handler]]:
             "convmd.parsers.media.speakerdeck",
             "convert_speakerdeck",
             "Detected SpeakerDeck URL. Processing...",
+            pass_cfg_kwargs=("ocr", "ocr_engine", "ocr_model"),
         ),
     ]
 
@@ -402,7 +403,7 @@ def _build_routes() -> list[tuple[Predicate, Handler]]:
                 out,
                 ai_extract=cfg.ai_extract if cfg else False,
                 ocr=cfg.ocr if cfg else False,
-                ocr_engine=getattr(cfg, "ocr_engine", "gemini") if cfg else "gemini",
+                ocr_engine=getattr(cfg, "ocr_engine", "ndlocr-lite") if cfg else "ndlocr-lite",
                 ocr_model=getattr(cfg, "ocr_model", None) if cfg else None,
                 schema=cfg.schema if cfg else None,
                 source_url=url,
@@ -458,7 +459,7 @@ def _convert_detected_pdf_bytes(
             output_dir,
             ai_extract=getattr(cfg, "ai_extract", False),
             ocr=getattr(cfg, "ocr", False),
-            ocr_engine=getattr(cfg, "ocr_engine", "gemini"),
+            ocr_engine=getattr(cfg, "ocr_engine", "ndlocr-lite"),
             ocr_model=getattr(cfg, "ocr_model", None),
             schema=getattr(cfg, "schema", None),
             source_url=target_url,
@@ -493,7 +494,7 @@ def _allows_parallel_fallback(target_url: str, parsed: ParseResult) -> bool:
 def _try_parallel_fallback(
     target_url: str, output_dir: Path, cfg: RunConfig, parsed: ParseResult
 ) -> Path | None:
-    if not getattr(cfg, "parallel_fallback", True):
+    if not getattr(cfg, "parallel_fallback", False):
         return None
     if not _allows_parallel_fallback(target_url, parsed):
         return None
@@ -587,7 +588,7 @@ def _recover_unusable_result(
         if res_path != parallel_path:
             _remove_stub(res_path)
         return parallel_path
-    if can_ai_fallback and (not res_path or too_small):
+    if can_ai_fallback and getattr(cfg, "ai_extract", False) and (not res_path or too_small):
         _remove_stub(res_path)
         logger.info(f"Extraction result for {target_url} was empty or too small. Trying AI...")
         # The stub is gone, so never hand back its (now dangling) path.
@@ -602,7 +603,8 @@ def _recover_handler_exception(
     parallel_path = _try_parallel_fallback(target_url, output_dir, cfg, parsed)
     if parallel_path is not None:
         return parallel_path
-    if not can_ai_fallback:
+    if not can_ai_fallback or not getattr(cfg, "ai_extract", False):
+        # Paid AI extraction is explicit opt-in only (--ai-extract).
         return None
     return _ai_or_pdf_fallback(
         target_url,

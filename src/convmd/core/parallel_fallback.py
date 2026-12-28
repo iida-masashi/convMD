@@ -274,6 +274,8 @@ def convert_via_parallel(url: str, output_dir: Path) -> Path | None:
         published_at=fetched.publish_date,
         extra={
             "extraction": "parallel_web_fetch",
+            "external_service": "parallel",
+            "paid_service_used": False,
             "evidence_note": "Parallel web_fetch経由（原典ではない）",
         },
     )

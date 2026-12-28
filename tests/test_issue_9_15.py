@@ -141,7 +141,7 @@ def test_ocr_output_has_evidence_type(tmp_path):
         patch("convmd.core.gemini.is_configured", return_value=True),
         patch("convmd.core.gemini.transcribe_pdf", return_value="OCR text body here"),
     ):
-        res = office.convert_office_file(f, out, ocr=True)
+        res = office.convert_office_file(f, out, ocr=True, ocr_engine="gemini")
     assert res is not None and "evidence_type: " in res.read_text(encoding="utf-8")
 
 

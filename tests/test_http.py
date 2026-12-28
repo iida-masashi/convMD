@@ -52,7 +52,8 @@ def test_get_html_with_js_falls_back_to_browser4_when_playwright_missing():
     fallback.assert_called_once()
 
 
-def test_get_html_with_js_falls_back_to_browser4_when_playwright_raises():
+def test_get_html_with_js_falls_back_to_browser4_when_playwright_raises(monkeypatch):
+    monkeypatch.setenv("CONVMD_FIRECRAWL", "1")
     class _FakeSyncPlaywright:
         def __enter__(self):
             raise RuntimeError("boom")
@@ -77,7 +78,8 @@ def test_browser4_fallback_returns_none_when_cli_missing():
         assert _get_html_with_browser4_fallback("https://example.com", timeout=10) is None
 
 
-def test_browser4_fallback_falls_back_to_firecrawl_when_cli_missing():
+def test_browser4_fallback_falls_back_to_firecrawl_when_cli_missing(monkeypatch):
+    monkeypatch.setenv("CONVMD_FIRECRAWL", "1")
     from convmd.core.http import _get_html_with_browser4_fallback
 
     with patch("convmd.core.browser4.is_available", return_value=False), patch(
@@ -91,7 +93,8 @@ def test_browser4_fallback_falls_back_to_firecrawl_when_cli_missing():
         )
 
 
-def test_browser4_fallback_falls_back_to_firecrawl_when_browser4_fails():
+def test_browser4_fallback_falls_back_to_firecrawl_when_browser4_fails(monkeypatch):
+    monkeypatch.setenv("CONVMD_FIRECRAWL", "1")
     from convmd.core.http import _get_html_with_browser4_fallback
 
     with patch("convmd.core.browser4.is_available", return_value=True), patch(

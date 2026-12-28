@@ -153,7 +153,8 @@ def test_dispatch_forgets_failure_of_an_earlier_attempt(tmp_path):
             "convmd.core.parallel_fallback.convert_via_parallel", return_value=recovered
         ) as parallel,
     ):
-        assert routing.dispatch_url(url, tmp_path) == recovered
+        cfg = RunConfig(target=url, output_dir=tmp_path, parallel_fallback=True)
+        assert routing.dispatch_url(url, tmp_path, cfg) == recovered
     parallel.assert_called_once()
 
 

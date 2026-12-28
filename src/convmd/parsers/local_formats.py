@@ -123,7 +123,15 @@ def _local_image_ocr(
     path: Path, ocr_engine: str, ocr_model: str | None
 ) -> tuple[str, list[str], dict | None]:
     """Local (no-API) OCR for one image; empty body when unconfigured/blank."""
-    if ocr_engine == "ndl-koten":
+    if ocr_engine == "ndlocr-lite":
+        from convmd.core import ndlocr_lite
+
+        if not ndlocr_lite.is_configured():
+            logger.warning(ndlocr_lite.INSTALL_HINT)
+            return "", [], None
+        text = ndlocr_lite.transcribe_image_ndlocr(path)
+        label = "NDLOCR-Lite（ローカル実行）"
+    elif ocr_engine == "ndl-koten":
         from convmd.core import ndl_koten
 
         if not ndl_koten.is_configured():
@@ -142,7 +150,7 @@ def _local_image_ocr(
     else:
         logger.warning(
             f"--ocr-engine {ocr_engine} does not read single images; "
-            "use ndl-koten or kraken for image files"
+            "use ndlocr-lite, ndl-koten or kraken for image files"
         )
         return "", [], None
     if not text.strip():
@@ -152,14 +160,14 @@ def _local_image_ocr(
         f"> {label}により翻刻しています。誤読・読み順の崩れがあり得るため、"
         "数値・固有名詞は原画像と照合してください。\n\n"
     )
-    extra: dict = {"evidence_type": "ai_mediated", "ocr_engine": ocr_engine}
+    extra: dict = {"evidence_type": "ai_mediated", "extraction": "ocr", "ocr_engine": ocr_engine}
     if ocr_model:
         extra["ocr_model"] = ocr_model
     return notice + text, ["image", "ocr", f"{ocr_engine.replace('-', '_')}_ocr"], extra
 
 
 def _convert_text(
-    path: Path, *, ocr: bool = False, ocr_engine: str = "gemini", ocr_model: str | None = None
+    path: Path, *, ocr: bool = False, ocr_engine: str = "ndlocr-lite", ocr_model: str | None = None
 ) -> tuple[str, list[str], dict | None]:
     suffix = path.suffix.lower()
     if suffix == ".drawio":
@@ -177,6 +185,12 @@ def _convert_text(
     if suffix in IMAGE_SUFFIXES:
         if ocr and ocr_engine != "gemini":
             return _local_image_ocr(path, ocr_engine, ocr_model)
+        if not (ocr and ocr_engine == "gemini"):
+            logger.error(
+                f"Image {path.name} requires explicit OCR: use --ocr "
+                "(local NDLOCR-Lite by default) or --ocr --ocr-engine gemini"
+            )
+            return "", [], None
         from convmd.core import gemini
         from convmd.core.ocr import transcribe_image_with_gemini
 
@@ -189,7 +203,7 @@ def _convert_text(
                 "> [!warning] 要検証（AI による画像の読み取り）\n"
                 "> Gemini が画像から文字・表・図を起こしています。数値・固有名詞・矢印の向きは原画像と照合してください。\n\n"
             )
-            return notice + text, ["image", "ocr"], {"evidence_type": "ai_mediated"}
+            return notice + text, ["image", "ocr"], {"evidence_type": "ai_mediated", "extraction": "ocr", "ocr_engine": "gemini", "external_service": "gemini", "paid_service_used": True}
         return "", [], None
     raise ValueError(suffix)
 
@@ -209,7 +223,7 @@ def convert_local_file(
     *,
     source_url: str | None = None,
     ocr: bool = False,
-    ocr_engine: str = "gemini",
+    ocr_engine: str = "ndlocr-lite",
     ocr_model: str | None = None,
 ) -> Path | None | _Sentinel:
     """Convert ``file_path`` and write the Markdown; ``NOT_HANDLED`` if the suffix is not ours."""

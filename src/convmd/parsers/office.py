@@ -244,7 +244,7 @@ def _honkoku_pdf_fallback(file_path: Path, pages: str | None) -> str | None:
     if not honkoku.is_configured():
         logger.warning(
             "honkoku OCR requested but honkoku-ocr is not available; "
-            "install convmd[honkoku] or set CONVMD_HONKOKU_CMD"
+            "install convmd-cli[honkoku] or set CONVMD_HONKOKU_CMD"
         )
         return None
     logger.info(f"Falling back to local honkoku-ocr transcription for {file_path.name}...")
@@ -254,13 +254,22 @@ def _honkoku_pdf_fallback(file_path: Path, pages: str | None) -> str | None:
     return None
 
 
-LOCAL_OCR_ENGINES = ("honkoku", "ndl-koten", "kraken")
+LOCAL_OCR_ENGINES = ("ndlocr-lite", "honkoku", "ndl-koten", "kraken")
 
 
 def _local_pdf_fallback(
     file_path: Path, pages: str | None, ocr_engine: str, ocr_model: str | None
 ) -> str | None:
     """Local (no-API) OCR transcription; None when unconfigured or blank."""
+    if ocr_engine == "ndlocr-lite":
+        from convmd.core import ndlocr_lite
+
+        if not ndlocr_lite.is_configured():
+            logger.warning(ndlocr_lite.INSTALL_HINT)
+            return None
+        logger.info(f"Falling back to local NDLOCR-Lite for {file_path.name}...")
+        ocr_text = ndlocr_lite.transcribe_pdf_ndlocr(file_path, pages=pages)
+        return ocr_text if ocr_text.strip() else None
     if ocr_engine == "honkoku":
         return _honkoku_pdf_fallback(file_path, pages)
     if ocr_engine == "ndl-koten":
@@ -292,7 +301,7 @@ def _extract_markdown(
     ocr: bool,
     ai_extract: bool,
     workers: int,
-    ocr_engine: str = "gemini",
+    ocr_engine: str = "ndlocr-lite",
     pages: str | None = None,
     ocr_model: str | None = None,
 ) -> tuple[str | None, bool]:
@@ -310,8 +319,11 @@ def _extract_markdown(
     if md_content is None and file_path.suffix.lower() == ".pdf" and (ocr or ai_extract):
         if ocr and ocr_engine in LOCAL_OCR_ENGINES:
             ocr_text = _local_pdf_fallback(file_path, pages, ocr_engine, ocr_model)
-        else:
+        elif (ocr and ocr_engine == "gemini") or ai_extract:
+            # Gemini only on explicit opt-in: --ocr-engine gemini or --ai-extract.
             ocr_text = _gemini_pdf_fallback(file_path, src_path, workers)
+        else:
+            ocr_text = None
         if ocr_text is not None:
             return ocr_text, True
     return md_content, False
@@ -374,7 +386,7 @@ def _write_markdown_output(
     source_url: str | None,
     pages: str | None,
     used_pdf_ocr: bool,
-    ocr_engine: str = "gemini",
+    ocr_engine: str = "ndlocr-lite",
     ocr_model: str | None = None,
 ) -> Path:
     safe_title = sanitize_filename(file_path.stem + (f"_p{pages}" if pages else ""))
@@ -389,6 +401,7 @@ def _write_markdown_output(
         if ocr_engine in LOCAL_OCR_ENGINES:
             tags.append(f"{ocr_engine.replace('-', '_')}_ocr")
             engine_label = {
+                "ndlocr-lite": "NDLOCR-Lite（ローカル実行）",
                 "honkoku": "honkoku-ocr（みんなで翻刻OCR、ローカル実行）",
                 "ndl-koten": "NDL古典籍OCR-Lite（ローカル実行）",
                 "kraken": f"Kraken（ローカル実行、モデル: {ocr_model}）",
@@ -411,7 +424,11 @@ def _write_markdown_output(
     score, flags = assess_conversion(md_content, file_path)
     extra: dict = {"evidence_type": "ai_mediated"} if used_pdf_ocr else {}
     if used_pdf_ocr:
+        extra["extraction"] = "ocr"
         extra["ocr_engine"] = ocr_engine
+        if ocr_engine == "gemini":
+            extra["external_service"] = "gemini"
+            extra["paid_service_used"] = True
         if ocr_model:
             extra["ocr_model"] = ocr_model
     if pages:
@@ -438,7 +455,7 @@ def convert_office_file(
     *,
     ai_extract: bool = False,
     ocr: bool = False,
-    ocr_engine: str = "gemini",
+    ocr_engine: str = "ndlocr-lite",
     ocr_model: str | None = None,
     schema: str | None = None,
     source_url: str | None = None,

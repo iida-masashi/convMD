@@ -1,9 +1,83 @@
-# convMD (Web to Markdown Toolkit)
+# ConvMD
 
-**convMD** は、WEB上の様々なソース（記事、SNSの投稿、動画、音声、デジタルアーカイブ）やローカルのOfficeファイルを、Obsidian などのナレッジベースで扱いやすい **Markdown（.md）形式** に自動変換・保存する統合ツールキットです。
+[English](README.en.md) | 日本語
 
-![Python Version](https://img.shields.io/badge/python-3.10%2B-blue.svg)
-![uv](https://img.shields.io/badge/package%20manager-uv-magenta.svg)
+**ConvMD** は、Webページや日本語ビジネス文書をMarkdown化するだけでなく、原典URL・取得日時・取得経路・品質・外部サービス利用の有無まで一緒に残し、後から出典をたどれる調査資料にするCLIツールです。日本語圏のビジネス文書・Web調査利用者、とくにコンサルタント・アナリスト等の調査専門職を主対象としています。
+
+![Python Version](https://img.shields.io/badge/python-3.11%2B-blue.svg)
+![License](https://img.shields.io/badge/license-MIT-green.svg)
+
+```bash
+uv tool install convmd-cli
+# または: pipx install convmd-cli
+
+convmd https://laws.e-gov.go.jp/law/322AC0000000049
+```
+
+CLIが主公開面です。Pythonライブラリ（`import convmd`）とMCPサーバー（`convmd mcp`）は補助として提供します。
+
+## 変換例（実在の公開資料）
+
+e-Gov法令検索の労働基準法（昭和二十二年法律第四十九号）を変換すると、本文の前に出典・証跡frontmatterが付きます（2026-12-29取得例、抜粋）。
+
+```yaml
+---
+title: "労働基準法"
+source: "https://laws.e-gov.go.jp/law/322AC0000000049"
+created_at: "2026-12-28T21:11:33Z"
+tags:
+  - "egov"
+  - "law"
+schema_version: 1
+convmd_version: "0.1.0"
+extraction: "direct"
+evidence_type: "primary_source"
+quality_score: null
+quality_flags: []
+ocr_engine: null
+external_service: null
+paid_service_used: false
+---
+```
+
+本文は条文の階層構造を保ったMarkdownになります。
+
+## 出典・証跡スキーマ v1
+
+全出力のfrontmatterに以下の中核項目を常に出力します。追加項目は自由です。
+
+| 項目 | 意味 |
+|---|---|
+| `title` / `source` / `created_at` / `tags` | 題名、原典URLまたはローカルパス、取得日時（UTC）、タグ |
+| `schema_version` | スキーマ版（現在 `1`） |
+| `convmd_version` | 変換したConvMDの版 |
+| `extraction` | 取得経路（`direct` / `ocr` / `ai` / `parallel_web_fetch` 等） |
+| `evidence_type` | 資料種別（`primary_source` / `ai_mediated` / `unspecified` 等） |
+| `quality_score` / `quality_flags` | 変換品質の目安と警告フラグ（未評価時は `null` / `[]`） |
+| `ocr_engine` | OCRエンジン名（OCR時のみ、それ以外は `null`） |
+| `external_service` | 利用した外部サービス名（未利用時は `null`） |
+| `paid_service_used` | 有料サービスを利用したか |
+
+## 外部サービスとOCRの方針
+
+- OCRはローカル優先です。`--ocr` の既定エンジンは現代日本語向けの **NDLOCR-Lite**（`convmd-cli[ndlocr]`）です。
+- くずし字は **honkoku**（`convmd-cli[honkoku]`、`--ocr-engine honkoku`）またはNDL古典籍OCR-Lite（`convmd-cli[ndl-koten]`）、中世ラテン文字・FrakturはKraken（`convmd-cli[kraken]`）を明示指定できます。honkokuはオプションとして残しています。
+- **Geminiは明示指定時のみ**使います（`--ocr-engine gemini`、`--ai-extract`、`--transform`、`--bilingual` 等）。自動フォールバックはしません。APIキーが設定されているだけでは挙動は変わりません。
+- 有料サービスは明示指定時のみ利用します。無料枠と課金の境界をローカルで判定できないサービス（Parallel、Firecrawl、Gemini埋め込み等）は既定で無効とし、明示的なオプトイン（`--parallel-fallback`、`CONVMD_FIRECRAWL=1`、`CONVMD_EMBED=1`）を要求します。
+
+## extras
+
+| extra | 内容 |
+|---|---|
+| `convmd-cli[ndlocr]` | NDLOCR-Lite（現代日本語OCR、既定エンジン） |
+| `convmd-cli[honkoku]` | honkoku-ocr（くずし字OCR） |
+| `convmd-cli[ndl-koten]` | NDL古典籍OCR-Lite |
+| `convmd-cli[ocr]` | ndlocr + ndl-koten + honkoku |
+| `convmd-cli[kraken]` | Kraken（重い依存のため明示指定時のみ。`all` には含みません） |
+| `convmd-cli[all]` | 通常機能一式 + ndlocr |
+| その他 | `whisper` / `render` / `firecrawl` / `notebooklm` / `image` / `scripts` / `mcp` |
+
+第三者ライセンス表示は [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)、セキュリティ報告は [SECURITY.md](SECURITY.md) を参照してください。Issue対応はベストエフォートです。
 
 ## 🚀 主な機能と対応プラットフォーム
 
@@ -27,13 +101,13 @@ URLやファイルパスを引数に渡すだけで、システムが自動的�
 - **Reddit (`reddit.com`)**: スレッド本文＋トップレベルコメント取得。
 - **Hacker News (`news.ycombinator.com`)**: 投稿本文＋上位コメント階層の取得。
 - **はてなブログ (`hatenablog.com` / `hatenablog.jp` / `b.hatena.ne.jp`)**, **Substack (`*.substack.com`)**, **Medium (`medium.com`)**: 本文抽出。
-- **SpeakerDeck (`speakerdeck.com`)**: 全スライド画像のダウンロードと、Gemini OCRによる自動文字起こし。
+- **SpeakerDeck (`speakerdeck.com`)**: 全スライド画像のダウンロード。`--ocr` 指定時はローカルOCR（既定NDLOCR-Lite）、Gemini OCRは `--ocr-engine gemini` 明示指定時のみ文字起こしします。
 - **Podcast / RSS (`*.rss`, `*.xml`, `/feed`)**: 最新エピソードのMP3を自動取得し、`faster-whisper` で文字起こし。
 
 ### 🏛️ デジタルアーカイブ・画像文字起こし (IIIF & OCR)
 - **国書データベース (`kokusho.nijl.ac.jp`)**: 古典籍の書誌データ抽出と、IIIFマニフェストからの高画質画像の自動ダウンロード。
 - **国立国会図書館デジタルコレクション (`dl.ndl.go.jp`)**: IIIFマニフェスト経由での高画質画像ダウンロードとAI OCR翻刻（国書データベースと同様の仕組み）。
-- **AIによる古文書OCR**: `--ocr` フラグを指定すると、ダウンロードした画像に対し、最新の Gemini API (`gemini-3.1-pro-preview` / `gemini-3.8-flash`) を用いた高精度な文字起こし（翻刻）を実行し、Markdownに追記します（未指定時は画像ダウンロードのみ）。
+- **古文書OCR**: `--ocr` フラグを指定すると、ダウンロードした画像をローカルOCR（既定はNDLOCR-Lite、くずし字は `--ocr-engine honkoku` / `ndl-koten`）で文字起こしします。Gemini OCRは `--ocr-engine gemini` の明示指定時のみです（未指定時は画像ダウンロードのみ）。
 
 ### 📊 有価証券報告書・決算データ (EDINET API v2)
 - **`edinet:<書類管理番号>` / `edinet:<証券コード>` / `edinet:<EDINETコード>`**: 金融庁 EDINET API v2 の XBRL→CSV データ（`type=5`）を取得し、「主要な経営指標等」「財務諸表（J-GAAP/IFRS）」「その他の数値項目」を、期間（PL・CF）と時点（BS）に分けた Markdown 表にします（列は当期→前期→前々期の順。連結・個別が混在する書類は区分ごとに分割）。タイトルは表紙の書類名（例: 半期報告書）を使います。値は CSV のまま転記（単位換算なし）するため、AI抽出と違い数値の取り違えが起きません。会社指定時は直近の有価証券報告書・四半期報告書・半期報告書（CSVあり・取下げなし）を自動で探します（要 `EDINET_API_KEY`）。
@@ -43,7 +117,7 @@ URLやファイルパスを引数に渡すだけで、システムが自動的�
 - **ローカル音声/動画ファイル (`.mp3`, `.m4a`, `.mp4` など)**: `faster-whisper` を用いたオフラインでの高精度な自動文字起こし（※要FFmpeg）。
 
 ### 📄 ローカルファイル・汎用抽出
-- **Office / PDF文書**: `anydoc`（Firecrawl社製、Rust製で高速・高品質）を優先的に利用し、非対応の場合（スキャンPDF等）は Microsoft `markitdown` エンジンにフォールバックして PowerPoint, Excel, Word 等からのテキスト・Markdown抽出を行う。さらに PDF で抽出テキストが空（スキャン画像PDF）または文字化け（フォント埋め込み不備）と判定された場合、`--ocr` または `--ai-extract` 指定時は **Gemini 3 ページ分割並列 OCR**（`pypdf` で1ページ単位に分割して並列送信し、各ページに `<!-- p.N -->` マーカーと AI/OCR 検証用の注意喚起を付与。単一ページで20MB超の場合は Files API 自動アップロード）へ自動フォールバックし、段組・表・図表を含むページ全体を直接 Markdown 化する。なお、後述のWeb抽出フォールバック「Firecrawl」（クロール/スクレイピングAPI）とは別のライブラリ。`anydoc` は 0.1 系に固定している（0.2 系は和暦書式 `[$-411]ge.m.d` の Excel 日付セルをシリアル値（例: `19682`）で出力するため）。`markitdown` も 0.1.5 に固定している（0.1.6 以降は縦書きPDFの読み順が崩れるため）。
+- **Office / PDF文書**: `anydoc`（Firecrawl社製、Rust製で高速・高品質）を優先的に利用し、非対応の場合（スキャンPDF等）は Microsoft `markitdown` エンジンにフォールバックして PowerPoint, Excel, Word 等からのテキスト・Markdown抽出を行う。さらに PDF で抽出テキストが空（スキャン画像PDF）または文字化け（フォント埋め込み不備）と判定された場合、`--ocr --ocr-engine gemini` または `--ai-extract` 指定時は **Gemini ページ分割並列 OCR**（`--ocr` のみではローカルNDLOCR-Lite）（`pypdf` で1ページ単位に分割して並列送信し、各ページに `<!-- p.N -->` マーカーと AI/OCR 検証用の注意喚起を付与。単一ページで20MB超の場合は Files API 自動アップロード）へ自動フォールバックし、段組・表・図表を含むページ全体を直接 Markdown 化する。なお、後述のWeb抽出フォールバック「Firecrawl」（クロール/スクレイピングAPI）とは別のライブラリ。`anydoc` は 0.1 系に固定している（0.2 系は和暦書式 `[$-411]ge.m.d` の Excel 日付セルをシリアル値（例: `19682`）で出力するため）。`markitdown` も 0.1.5 に固定している（0.1.6 以降は縦書きPDFの読み順が崩れるため）。
 - **Office の図形・図表**: xlsx / pptx / docx 内の図形とコネクタを Mermaid フローチャートに変換（禁止マークは `【×印あり】`）。SmartArt は階層/手順/箇条書き、埋め込みグラフは数値表、Excel のコメント・非表示シート・結合セルは注記として出力します。
 - **追加の入力形式**: 画像（Gemini による OCR・図の読み取り。frontmatter は `evidence_type: ai_mediated`）、`.eml`、Visio `.vsdx`、draw.io `.drawio`（Mermaid化）、Jupyter `.ipynb`（出力セルつき）。EPUB / RTF / ODF も変換できます。
 - **変換品質スコア**: Office / PDF の frontmatter に `quality_score`（0-100）と `quality_flags`（空本文・文字化け・表の崩れ・スキャンPDFの疑い・未反映の図形/画像）を付与します。目安であり正しさの保証ではありません。
@@ -51,9 +125,9 @@ URLやファイルパスを引数に渡すだけで、システムが自動的�
 
 ### ✨ ハイブリッド自律抽出エンジン (Hybrid Extraction)
 - **Tier 1 (Static)**: `Accept: text/markdown` ネゴシエーション、`trafilatura`、`beautifulsoup4`、および専用パーサーによる高速・低コストな抽出。
-- **Tier 2 (AI-Driven)**: 既存の解析が失敗した場合や、`--ai-extract` 指定時に、Gemini 3 がDOM構造を自律的に解析して Markdown 化します（本質的なコンテンツの抽出、メタデータの自動付与）。OCR・タグ抽出・DOM抽出などの定型Flashタスクには `ThinkingConfig(thinking_level="LOW")` を適用し、推論トークンコストと応答レイテンシを最小化しています。
+- **Tier 2 (AI-Driven)**: `--ai-extract` 明示指定時にのみ、Gemini がDOM構造を解析して Markdown 化します（失敗時の自動AIフォールバックはしません）（本質的なコンテンツの抽出、メタデータの自動付与）。OCR・タグ抽出・DOM抽出などの定型Flashタスクには `ThinkingConfig(thinking_level="LOW")` を適用し、推論トークンコストと応答レイテンシを最小化しています。
 - **AI抽出の数値照合**: AI抽出したファイルには frontmatter に `extraction: "ai"` が付きます。本文中の3桁以上の数値が元ページに見つからない場合（AIの計算・単位換算・誤り）は `unverified_numbers` に列挙し、本文冒頭に CAUTION を表示します。桁区切りカンマと全角数字の違いは同一視します。
-- **空抽出の検知**: 単一記事のHTML対象において、frontmatter を除いた本文が100文字未満の結果は失敗とみなし、AI抽出へ自動で切り替えます（EDINET・IIIFアーカイブ・X/YouTube/SpeakerDeck・ユーザー記事一覧・RSS等の非HTML/複数ファイル対象では、意図しないAI要約への置き換えを防ぐため自動AIフォールバックを行いません）。
+- **空抽出の検知**: 本文が100文字未満の結果は失敗として記録します。有料AI抽出への自動切り替えはせず、`--ai-extract` 明示指定時のみAI抽出します。
 - **カスタムスキーマ**: `--schema` オプションに JSON 形式で抽出したい項目を指定することで、特定の情報を構造化データとして引き出すことが可能です（抽出されたカスタム項目は YAML frontmatter の `extra:` に出力されます）。
 - **トランスフォーム**: 生成されたMarkdownファイルに対して、`--transform` オプションで任意の指示（例：「現代語訳して」「要約して」）を与え、Gemini API を使って内容を自動変換できます。
 - `--auto-link` で重要キーワードを Obsidian の内部リンク `[[ ]]` に自動変換、`--summary` で複数ファイル横断のエグゼクティブサマリーを生成。
@@ -70,7 +144,7 @@ URLやファイルパスを引数に渡すだけで、システムが自動的�
 - `convmd mcp` で **Model Context Protocol (MCP) サーバー**を起動し、Claude Desktop・Cursor・Antigravity 等のAIエージェントに `convert_target` / `search_markdown` ツールを公開。
 - `convmd doctor` で環境診断（pandoc/ffmpeg の有無、Gemini APIキー、オプション依存関係、設定ファイルなど）を実行。
 - `--input-file <path>` で複数URL/ファイルパスを一括処理し、失敗したものだけ `--retry-failed` で再試行。
-- **Parallelフォールバック**: 直接取得が失敗（403・5xx・タイムアウト・文字化け・空抽出）した単一ページ/PDFは、キーなしParallel MCP（`web_fetch`、`full_content=true`）で自動再取得します。保存ファイルには `extraction: "parallel_web_fetch"` と「Parallel web_fetch経由（原典ではない）」の明記＋原典URLが付きます。404/410・ログイン必須等は再試行しません。ParallelがHTTP 429を返したらその実行中はフォールバックを停止します。無効化は `--no-parallel-fallback` または `$CONVMD_NO_PARALLEL=1`。
+- **Parallelフォールバック（明示オプトイン）**: `--parallel-fallback` 指定時のみ、直接取得が失敗した単一ページ/PDFをParallel MCP（`web_fetch`）で再取得します。既定は無効です（無料枠／課金の境界をローカルで判定できないため）。保存ファイルには `extraction: "parallel_web_fetch"` と「原典ではない」旨＋原典URLが付きます。
 - **取得失敗の分類**: 失敗理由（`http_403`/`http_404`/`http_429`/`http_5xx`/`timeout`/`dns_error`/`tls_error`/`mojibake`/`empty_extraction`等）を記録し、`.convmd_failed.txt` に `URL<TAB>分類<TAB>詳細` 形式で残します（旧形式のURLのみの行も読み込み可）。
 - **エビデンス主題フォルダ振り分け**: `--evidence-theme sources/it/ai_governance` で出力先配下の主題フォルダへ保存。`--evidence-auto` はURL・タイトルから主題（`sources/edi`・`sources/sap`・`sources/it/ai_governance`等）を推定し、未分類は `sources/misc/` へ。出力先またはカレントの `.convmd-evidence.yaml`（`キーワード: サブフォルダ`）でルールを上書きできます。日付・バッチ名フォルダは作りません。
 
@@ -123,7 +197,9 @@ cmd /c mklink /J "$HOME\.gemini\skills\convmd" (Get-Location).Path
 | ローカル歴史文字OCR（Kraken） | `uv sync --extra kraken` | APIキー不要。中世ラテン文字写本・Fraktur対応。重い依存（torch等、LinuxではCPU版wheel）を含むため必要時のみ。認識モデルは初回使用時にダウンロード。専用venvの実行ファイルを使う場合は環境変数 `CONVMD_KRAKEN_CMD` で指定 |
 | MCP サーバー（`convmd mcp`） | `uv sync --extra mcp` | Claude Desktop / Cursor / Antigravity 等から MCP ツールとして呼び出し可能 |
 | `scripts/` 内の補助スクリプト（YouTube字幕取得等） | `uv sync --extra scripts` | パッケージ本体（CLI）は利用不可、`scripts/*.py` 単体で実行 |
-| 全部まとめて | `uv sync --extra all` | |
+| NDLOCR-Lite（現代日本語OCR、既定） | `uv sync --extra ndlocr` | APIキー不要。モデル約157MBを初回OCR時にダウンロード（SHA-256検証）。外部実行ファイルは `CONVMD_NDLOCR_CMD` |
+| OCR一式 | `uv sync --extra ocr` | ndlocr + ndl-koten + honkoku（Krakenは含まない） |
+| 全部まとめて | `uv sync --extra all` | 通常機能 + ndlocr。Krakenは含まない |
 
 - **docx/epub/pdf/html 変換（`--format`）**:
   外部ツール **[pandoc](https://pandoc.org/installing.html)** が必要です。
