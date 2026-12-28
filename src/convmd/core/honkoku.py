@@ -31,7 +31,7 @@ def honkoku_command() -> list[str] | None:
     if found:
         return [found]
     try:
-        import honkoku_ocr  # noqa: F401
+        import honkoku_ocr  # type: ignore[import-not-found]  # noqa: F401
     except ImportError:
         return None
     return [sys.executable, "-m", "honkoku_ocr.cli"]
@@ -96,7 +96,7 @@ def transcribe_pdf_honkoku(pdf_path: Path, pages: str | None = None) -> str:
 
 def _pdf_page_count(pdf_path: Path) -> int | None:
     try:
-        import pypdfium2 as pdfium
+        import pypdfium2 as pdfium  # type: ignore[import-untyped]
 
         return len(pdfium.PdfDocument(str(pdf_path)))
     except Exception as e:  # pypdfium2 raises PdfiumError and friends
