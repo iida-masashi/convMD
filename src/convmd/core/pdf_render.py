@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 
 def pdf_page_count(pdf_path: Path) -> int | None:
     try:
-        import pypdfium2 as pdfium
+        import pypdfium2 as pdfium  # type: ignore[import-untyped]
 
         return len(pdfium.PdfDocument(str(pdf_path)))
     except Exception as e:  # ImportError, PdfiumError, ...
@@ -51,7 +51,7 @@ def render_pdf_pages(
     pypdfium2 is not installed in this environment.
     """
     try:
-        import pypdfium2 as pdfium
+        import pypdfium2 as pdfium  # type: ignore[import-untyped]
     except ImportError:
         pdfium = None  # type: ignore[assignment]
         if not python or python == sys.executable:
