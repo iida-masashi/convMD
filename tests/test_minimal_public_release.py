@@ -44,18 +44,22 @@ def test_ndlocr_unconfigured_never_falls_back(monkeypatch, tmp_path):
 
 
 def test_ndlocr_image_via_external_command(tmp_path, monkeypatch):
+    import sys
+
     img = tmp_path / "page.png"
     img.write_bytes(b"\x89PNG")
-    fake = tmp_path / "fake-ndlocr"
+    # A Python fake invoked via the interpreter: a shell script is not an
+    # executable format on Windows (WinError 193).
+    fake = tmp_path / "fake_ndlocr.py"
     fake.write_text(
-        "#!/bin/sh\n"
-        "out=\"\"\n"
-        "while [ $# -gt 0 ]; do if [ \"$1\" = \"--output\" ]; then out=\"$2\"; fi; shift; done\n"
-        "printf 'OCR本文' > \"$out/page.txt\"\n",
+        "import sys\n"
+        "from pathlib import Path\n"
+        "args = sys.argv[1:]\n"
+        "out = Path(args[args.index('--output') + 1])\n"
+        "(out / 'page.txt').write_text('OCR本文', encoding='utf-8')\n",
         encoding="utf-8",
     )
-    fake.chmod(0o755)
-    monkeypatch.setenv("CONVMD_NDLOCR_CMD", str(fake))
+    monkeypatch.setenv("CONVMD_NDLOCR_CMD", f'"{sys.executable}" "{fake}"')
     assert ndlocr_lite.is_configured() is True
     assert ndlocr_lite.transcribe_image_ndlocr(img) == "OCR本文"
 
