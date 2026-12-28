@@ -96,7 +96,7 @@ _X_RESERVED_PATHS = {
     "privacy",
 }
 
-_NO_AI_FALLBACK_DOMAINS = (
+_NO_FALLBACK_DOMAINS = (
     "x.com",
     "twitter.com",
     "youtube.com",
@@ -114,11 +114,16 @@ _NO_AI_FALLBACK_DOMAINS = (
 
 def _allows_ai_fallback(target_url: str, parsed: ParseResult) -> bool:
     """Return True only for single-article HTML routes where LLM fallback makes sense."""
-    if _is_binary_url(target_url) or _is_edinet_target(target_url):
+    return not _is_binary_url(target_url) and _is_single_document(target_url, parsed)
+
+
+def _is_single_document(target_url: str, parsed: ParseResult) -> bool:
+    """One page or file that a fallback can re-fetch (not a feed, listing or API target)."""
+    if _is_edinet_target(target_url):
         return False
     if parsed.path.endswith((".rss", ".xml", "/feed", "/rss")):
         return False
-    if _has_domain(*_NO_AI_FALLBACK_DOMAINS)(parsed):
+    if _has_domain(*_NO_FALLBACK_DOMAINS)(parsed):
         return False
     parts = [seg for seg in parsed.path.strip("/").split("/") if seg]
     if _has_domain("note.com")(parsed):
@@ -473,22 +478,9 @@ def _allows_parallel_fallback(target_url: str, parsed: ParseResult) -> bool:
     """Parallel web_fetch retry scope: single pages/documents, not listings/APIs.
 
     Unlike the AI fallback this includes binary PDF/office URLs (Parallel
-    recovers broken-font PDFs) but excludes multi-file and API targets.
+    recovers broken-font PDFs).
     """
-    if _is_edinet_target(target_url):
-        return False
-    if parsed.path.endswith((".rss", ".xml", "/feed", "/rss")):
-        return False
-    if _has_domain(*_NO_AI_FALLBACK_DOMAINS)(parsed):
-        return False
-    parts = [seg for seg in parsed.path.strip("/").split("/") if seg]
-    if _has_domain("note.com")(parsed):
-        if len(parts) == 1 and parts[0].lower() not in _NOTE_RESERVED_PATHS:
-            return False  # multi-file creator profile
-    if _has_domain("qiita.com")(parsed):
-        if "items" not in parts:
-            return False
-    return True
+    return _is_single_document(target_url, parsed)
 
 
 def _try_parallel_fallback(
