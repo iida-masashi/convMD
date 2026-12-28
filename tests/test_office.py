@@ -203,7 +203,7 @@ def test_convert_office_file_falls_back_to_gemini_pdf_ocr_when_enabled(
     src = tmp_path / "broken_font.pdf"
     src.write_bytes(b"%PDF-1.4")
 
-    out = convert_office_file(src, tmp_path, ocr=True)
+    out = convert_office_file(src, tmp_path, ocr=True, ocr_engine="gemini")
     assert out is not None
     mock_transcribe_pdf.assert_called_once_with(src)
     content = out.read_text(encoding="utf-8")

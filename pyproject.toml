@@ -1,11 +1,24 @@
 [project]
-name = "convmd"
+name = "convmd-cli"
 version = "0.1.0"
-description = "Web to Markdown Toolkit"
+description = "ConvMD: convert web pages and Japanese business documents to Markdown with source provenance"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
-requires-python = ">=3.10"
+requires-python = ">=3.11"
+keywords = ["markdown", "web-scraping", "ocr", "japanese", "provenance", "research"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Text Processing :: Markup :: Markdown",
+]
 dependencies = [
     "httpx>=0.28.1",
     "requests>=2.34.2",
@@ -18,7 +31,7 @@ dependencies = [
     "youtube-transcript-api>=1.2.4",
     "google-genai>=2.17.0",
     "pydantic>=2.13.0",
-    "pyyaml>=6.0.3",
+    "pyyaml>=6.0.1",
     "chromadb>=1.5.9",
     "pypdf>=6.15.0",
 ]
@@ -57,11 +70,21 @@ kraken = [
     "torch>=2.9,<=2.14; sys_platform == 'linux'",
     "torchvision>=0.5; sys_platform == 'linux'",
 ]
+# Local modern-Japanese OCR (NDLOCR-Lite, CC BY 4.0). Models (~157MB) are
+# downloaded and SHA-256 verified by ndlocr-lite on first OCR run.
+# Alternatively set $CONVMD_NDLOCR_CMD to an external ndlocr-lite executable.
+ndlocr = ["ndlocr-lite>=2.0", "pypdfium2>=4.30", "pillow>=10.0"]
+ocr = ["convmd-cli[ndlocr,ndl-koten,honkoku]"]
 scripts = ["yt-dlp>=2026.3.17"]
 mcp = ["mcp>=1.6.0"]
 all = [
-    "convmd[whisper,render,firecrawl,notebooklm,image,scripts,mcp]",
+    "convmd-cli[whisper,render,firecrawl,notebooklm,image,scripts,mcp,ndlocr]",
 ]
+
+[project.urls]
+Homepage = "https://github.com/iida-masashi/convMD"
+Repository = "https://github.com/iida-masashi/convMD"
+Issues = "https://github.com/iida-masashi/convMD/issues"
 
 [project.scripts]
 convmd = "convmd.cli:main"
@@ -83,7 +106,7 @@ dev = [
 
 [tool.ruff]
 line-length = 100
-target-version = "py310"
+target-version = "py311"
 
 [tool.ruff.lint]
 select = [
@@ -119,3 +142,6 @@ explicit = true
 [tool.uv.sources]
 torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
 torchvision = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/convmd"]

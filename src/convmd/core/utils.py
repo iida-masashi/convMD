@@ -46,6 +46,17 @@ def _yaml_format(value: Any, indent: int = 0) -> str:
     else:
         return str(value)
 
+def _convmd_version() -> str:
+    from importlib.metadata import PackageNotFoundError, version
+
+    for dist in ("convmd-cli", "convmd"):
+        try:
+            return version(dist)
+        except PackageNotFoundError:
+            continue
+    return "0.1.0"
+
+
 def generate_frontmatter(
     title: str,
     url: str,
@@ -65,6 +76,21 @@ def generate_frontmatter(
     plus arbitrary ``extra`` dict) is appended when provided.
     """
     date_str = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    extra_map: dict[str, Any] = dict(extra) if extra else {}
+    # Provenance/evidence schema v1: core keys are always emitted (existing
+    # names preserved); callers may override values via ``extra`` and may add
+    # arbitrary additional keys.
+    core: dict[str, Any] = {
+        "schema_version": 1,
+        "convmd_version": _convmd_version(),
+        "extraction": extra_map.pop("extraction", "direct"),
+        "evidence_type": extra_map.pop("evidence_type", "unspecified"),
+        "quality_score": extra_map.pop("quality_score", None),
+        "quality_flags": extra_map.pop("quality_flags", []),
+        "ocr_engine": extra_map.pop("ocr_engine", None),
+        "external_service": extra_map.pop("external_service", None),
+        "paid_service_used": extra_map.pop("paid_service_used", False),
+    }
 
     lines = [
         "---",
@@ -95,15 +121,14 @@ def generate_frontmatter(
         lines.append(f"cover: {_yaml_format(cover)}")
         emitted_keys.add("cover")
 
-    if extra:
-        for key, val in extra.items():
-            if key in emitted_keys:
-                continue
-            emitted_keys.add(key)
-            if isinstance(val, (list, tuple, Mapping)) and val:
-                lines.append(f"{key}:{_yaml_format(val)}")
-            else:
-                lines.append(f"{key}: {_yaml_format(val)}")
+    for key, val in {**core, **extra_map}.items():
+        if key in emitted_keys:
+            continue
+        emitted_keys.add(key)
+        if isinstance(val, (list, tuple, Mapping)) and val:
+            lines.append(f"{key}:{_yaml_format(val)}")
+        else:
+            lines.append(f"{key}: {_yaml_format(val)}")
 
     lines.append("---\n\n")
     return "\n".join(lines)

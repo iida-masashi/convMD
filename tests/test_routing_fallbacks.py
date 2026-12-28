@@ -28,6 +28,7 @@ def teardown_function(_func):
 
 
 def _cfg(tmp_path, **kw):
+    kw.setdefault("parallel_fallback", True)  # explicit opt-in for fallback tests
     return RunConfig(target="x", output_dir=tmp_path, **kw)
 
 
@@ -116,7 +117,7 @@ def test_too_small_result_replaced_by_parallel_and_stub_deleted(tmp_path):
     assert not stub.exists()
 
 
-def test_too_small_result_falls_to_ai_and_stub_deleted(tmp_path):
+def test_too_small_result_does_not_auto_fall_to_paid_ai(tmp_path):
     stub = _stub(tmp_path)
     ai = _good(tmp_path, "ai.md")
     with (
@@ -125,12 +126,12 @@ def test_too_small_result_falls_to_ai_and_stub_deleted(tmp_path):
         patch(GET_HTML, return_value="<html/>"),
         patch(LLM, return_value=ai) as m_llm,
     ):
-        assert routing.dispatch_url(URL, tmp_path, _cfg(tmp_path, schema="sch")) == ai
-    assert not stub.exists()
-    assert m_llm.call_args.kwargs["schema"] == "sch"
+        assert routing.dispatch_url(URL, tmp_path, _cfg(tmp_path, schema="sch")) == stub
+    assert stub.exists()
+    m_llm.assert_not_called()
 
 
-def test_empty_result_falls_to_detected_pdf(tmp_path):
+def test_empty_result_without_ai_extract_returns_none(tmp_path):
     out = tmp_path / "pdf.md"
     with (
         patch(GENERAL, return_value=None),
@@ -139,7 +140,7 @@ def test_empty_result_falls_to_detected_pdf(tmp_path):
         patch(POP_PDF, return_value=b"%PDF"),
         patch(PDF_CONVERT, return_value=out),
     ):
-        assert routing.dispatch_url(URL, tmp_path, _cfg(tmp_path)) == out
+        assert routing.dispatch_url(URL, tmp_path, _cfg(tmp_path)) is None
 
 
 def test_empty_result_everything_fails_returns_none(tmp_path):
@@ -217,18 +218,19 @@ def test_exception_uses_parallel_first(tmp_path):
     m_llm.assert_not_called()
 
 
-def test_exception_then_ai(tmp_path):
+def test_exception_without_ai_extract_does_not_call_paid_ai(tmp_path):
     ai = _good(tmp_path, "ai.md")
     with (
         patch(GENERAL, side_effect=RuntimeError("boom")),
         patch(PARALLEL, return_value=None),
         patch(GET_HTML, return_value="<html/>"),
-        patch(LLM, return_value=ai),
+        patch(LLM, return_value=ai) as m_llm,
     ):
-        assert routing.dispatch_url(URL, tmp_path, _cfg(tmp_path)) == ai
+        assert routing.dispatch_url(URL, tmp_path, _cfg(tmp_path)) is None
+    m_llm.assert_not_called()
 
 
-def test_exception_then_detected_pdf(tmp_path):
+def test_exception_without_ai_extract_returns_none(tmp_path):
     out = tmp_path / "pdf.md"
     with (
         patch(GENERAL, side_effect=RuntimeError("boom")),
@@ -237,7 +239,7 @@ def test_exception_then_detected_pdf(tmp_path):
         patch(POP_PDF, return_value=b"%PDF"),
         patch(PDF_CONVERT, return_value=out),
     ):
-        assert routing.dispatch_url(URL, tmp_path, _cfg(tmp_path)) == out
+        assert routing.dispatch_url(URL, tmp_path, _cfg(tmp_path)) is None
 
 
 def test_exception_everything_fails_returns_none(tmp_path):
@@ -280,7 +282,7 @@ def test_convert_detected_pdf_bytes_passes_cfg_and_source_url(tmp_path):
     assert kwargs["pages"] == "1-2"
 
 
-def test_too_small_stub_with_ai_finding_nothing_returns_none_not_deleted_path(tmp_path):
+def test_too_small_stub_kept_without_paid_fallbacks(tmp_path):
     stub = _stub(tmp_path)
     with (
         patch(GENERAL, return_value=stub),
@@ -288,5 +290,5 @@ def test_too_small_stub_with_ai_finding_nothing_returns_none_not_deleted_path(tm
         patch(GET_HTML, return_value=None),
         patch(POP_PDF, return_value=None),
     ):
-        assert routing.dispatch_url(URL, tmp_path, _cfg(tmp_path)) is None
-    assert not stub.exists()
+        assert routing.dispatch_url(URL, tmp_path, _cfg(tmp_path)) == stub
+    assert stub.exists()

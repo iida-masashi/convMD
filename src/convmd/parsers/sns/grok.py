@@ -117,7 +117,7 @@ def convert_grok(screen_name: str, output_dir: Path, *, status_id: str | None = 
         title=doc_title,
         url=source_url,
         tags=["sns", "twitter", "grok", screen_name],
-        extra={"evidence_type": "ai_mediated", "source_tool": "xai_grok_x_search"},
+        extra={"evidence_type": "ai_mediated", "extraction": "ai", "external_service": "xai", "paid_service_used": True, "source_tool": "xai_grok_x_search"},
     )
 
     callout = (

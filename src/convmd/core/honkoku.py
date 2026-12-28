@@ -1,7 +1,7 @@
 """Local kuzushiji OCR via honkoku-ocr-py (みんなで翻刻OCR), no Gemini/API key.
 
 The heavy dependency (onnxruntime + ~289MB model) is optional: install with
-``pip install "convmd[honkoku]"`` or point ``$CONVMD_HONKOKU_CMD`` at a
+``pip install "convmd-cli[honkoku]"`` or point ``$CONVMD_HONKOKU_CMD`` at a
 ``honkoku-ocr`` executable from a dedicated venv. Output is unreviewed OCR
 transcription (Koji notation); callers must label it as such.
 """
@@ -51,7 +51,7 @@ def transcribe_pdf_honkoku(pdf_path: Path, pages: str | None = None) -> str:
     cmd = honkoku_command()
     if cmd is None:
         logger.warning(
-            "honkoku-ocr not available; install convmd[honkoku] or set "
+            "honkoku-ocr not available; install convmd-cli[honkoku] or set "
             "CONVMD_HONKOKU_CMD to a honkoku-ocr executable"
         )
         return ""

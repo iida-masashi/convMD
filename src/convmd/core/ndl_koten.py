@@ -1,7 +1,7 @@
 """Local classical-Japanese OCR via NDL古典籍OCR-Lite, no Gemini/API key.
 
 Optional feature: nothing here is installed by default. Install the runtime
-dependencies with ``pip install "convmd[ndl-koten]"`` (onnxruntime, numpy,
+dependencies with ``pip install "convmd-cli[ndl-koten]"`` (onnxruntime, numpy,
 pillow, lxml, networkx, tqdm, pypdfium2), or point
 ``$CONVMD_NDL_KOTEN_PYTHON`` at the python of a dedicated venv that has them.
 
@@ -36,7 +36,7 @@ _REQUIRED_MODULES = ("onnxruntime", "numpy", "PIL", "lxml", "networkx", "tqdm", 
 
 INSTALL_HINT = (
     "NDL古典籍OCR-Lite is not available; install the optional extra "
-    'convmd[ndl-koten] (e.g. `uv sync --extra ndl-koten`) or set '
+    'convmd-cli[ndl-koten] (e.g. `uv sync --extra ndl-koten`) or set '
     "CONVMD_NDL_KOTEN_PYTHON to a python that has its dependencies"
 )
 

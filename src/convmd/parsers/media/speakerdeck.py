@@ -42,7 +42,7 @@ def _slide_image_urls(html: str) -> list[str]:
     return urls
 
 
-def convert_speakerdeck(url: str, output_dir: Path) -> Path | None:
+def convert_speakerdeck(url: str, output_dir: Path, *, ocr: bool = False, ocr_engine: str = "ndlocr-lite", ocr_model: str | None = None) -> Path | None:
     html = get_html(url)
     if not html:
         return None
@@ -65,7 +65,8 @@ def convert_speakerdeck(url: str, output_dir: Path) -> Path | None:
         f"# {title}\n\n",
     ]
 
-    do_ocr = gemini.is_configured()
+    do_ocr = ocr and ocr_engine == "gemini" and gemini.is_configured()
+    do_local_ocr = ocr and ocr_engine != "gemini"
     with get_client(timeout=DOWNLOAD_TIMEOUT) as client:
         for i, img_url in enumerate(slide_urls, start=1):
             img_name = f"slide_{i:04d}.jpg"
@@ -76,7 +77,13 @@ def convert_speakerdeck(url: str, output_dir: Path) -> Path | None:
                 logger.warning(f"Failed to download slide {i}: {e}")
                 continue
             body_parts.append(f"\n## Slide {i}\n\n![[images/{img_name}]]\n\n")
-            if do_ocr:
+            if do_local_ocr:
+                from convmd.parsers.local_formats import _local_image_ocr
+
+                text, _tags, _extra = _local_image_ocr(img_path, ocr_engine, ocr_model)
+                if text:
+                    body_parts.append(text.rstrip() + "\n\n")
+            elif do_ocr:
                 text = gemini.transcribe_image(img_path)
                 if text:
                     body_parts.append("> " + text.replace("\n", "\n> ") + "\n\n")

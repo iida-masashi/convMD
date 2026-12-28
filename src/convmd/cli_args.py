@@ -30,7 +30,7 @@ class RunConfig:
     format: str = "md"
     bilingual: bool = False
     ocr: bool = False
-    ocr_engine: str = "gemini"
+    ocr_engine: str = "ndlocr-lite"
     ocr_model: str | None = None
     ai_extract: bool = False
     schema: str | None = None
@@ -50,7 +50,7 @@ class RunConfig:
     pdf_engine: str = "auto"
     pages: str | None = None
     source_url: str | None = None
-    parallel_fallback: bool = True
+    parallel_fallback: bool = False
     evidence_theme: str | None = None
     evidence_auto: bool = False
     crawl_limit: int = 200
@@ -137,17 +137,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--interval", type=int, default=0)
     parser.add_argument("--format", choices=["md", "json", "epub", "pdf", "docx", "html"], default="md")
     parser.add_argument("--bilingual", action="store_true")
-    parser.add_argument("--ocr", action="store_true", help="Enable AI OCR for images (e.g. IIIF manifests)")
+    parser.add_argument("--ocr", action="store_true", help="Enable OCR (local NDLOCR-Lite by default; Gemini only with --ocr-engine gemini)")
     parser.add_argument(
         "--ocr-engine",
-        choices=["gemini", "honkoku", "ndl-koten", "kraken"],
-        default="gemini",
-        help="OCR engine for image PDFs/images: 'gemini' (default, Gemini API), "
-        "'honkoku' (local kuzushiji OCR; needs convmd[honkoku]), 'ndl-koten' "
-        "(local NDL古典籍OCR-Lite for kuzushiji/variant kana/kanseki; needs "
-        "convmd[ndl-koten]), or 'kraken' (local Kraken for medieval Latin / "
-        "Fraktur; needs convmd[kraken] and --ocr-model). Local engines need no "
-        "API key and are only used together with --ocr.",
+        choices=["ndlocr-lite", "gemini", "honkoku", "ndl-koten", "kraken"],
+        default="ndlocr-lite",
+        help="OCR engine: 'ndlocr-lite' (default, local modern-Japanese OCR; needs "
+        "convmd-cli[ndlocr]), 'gemini' (Gemini API; explicit opt-in only, never an "
+        "automatic fallback), 'honkoku' (local kuzushiji; convmd-cli[honkoku]), "
+        "'ndl-koten' (local NDL古典籍OCR-Lite; convmd-cli[ndl-koten]), or 'kraken' "
+        "(local Kraken; convmd-cli[kraken] and --ocr-model). Used with --ocr.",
     )
     parser.add_argument(
         "--ocr-model",
@@ -248,11 +247,19 @@ def build_parser() -> argparse.ArgumentParser:
         "(e.g. a PDF you saved by hand). Ignored for URL targets.",
     )
     parser.add_argument(
+        "--parallel-fallback",
+        dest="parallel_fallback",
+        action="store_true",
+        default=False,
+        help="Explicitly enable the Parallel MCP (web_fetch) fallback. It is "
+        "off by default because its free-quota/paid boundary cannot be "
+        "determined locally; enabling it is the explicit opt-in.",
+    )
+    parser.add_argument(
         "--no-parallel-fallback",
         dest="parallel_fallback",
         action="store_false",
-        help="Disable the Parallel MCP (web_fetch) fallback for URLs that fail "
-        "direct fetching (403/5xx/timeout/mojibake/empty). Same as $CONVMD_NO_PARALLEL=1.",
+        help="Disable the Parallel MCP fallback (already off by default).",
     )
     parser.add_argument(
         "--evidence-theme",
@@ -346,7 +353,7 @@ def to_run_config(args: argparse.Namespace, output_dir: Path) -> RunConfig:
         format=_typed(args, "format", "md", str),
         bilingual=_typed(args, "bilingual", False, bool),
         ocr=_typed(args, "ocr", False, bool),
-        ocr_engine=_typed(args, "ocr_engine", "gemini", str),
+        ocr_engine=_typed(args, "ocr_engine", "ndlocr-lite", str),
         ocr_model=_typed(args, "ocr_model", None, str),
         ai_extract=_typed(args, "ai_extract", False, bool),
         schema=_typed(args, "schema", None, str),
@@ -366,7 +373,7 @@ def to_run_config(args: argparse.Namespace, output_dir: Path) -> RunConfig:
         pdf_engine=_typed(args, "pdf_engine", "auto", str),
         pages=_typed(args, "pages", None, str),
         source_url=_typed(args, "source_url", None, str),
-        parallel_fallback=_typed(args, "parallel_fallback", True, bool),
+        parallel_fallback=_typed(args, "parallel_fallback", False, bool),
         evidence_theme=_typed(args, "evidence_theme", None, str),
         evidence_auto=_typed(args, "evidence_auto", False, bool),
         crawl_limit=max(0, _typed(args, "crawl_limit", 200, int)),

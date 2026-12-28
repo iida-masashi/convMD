@@ -156,7 +156,7 @@ def _resolve_parsed(response: Any) -> _ExtractedContent | None:
 
 def _build_extra_frontmatter(parsed: _ExtractedContent, unverified: list[str]) -> dict[str, object]:
     """Assemble the frontmatter ``extra`` mapping (warns about unverified numbers)."""
-    extra: dict[str, object] = {"extraction": "ai", "evidence_type": "ai_mediated"}
+    extra: dict[str, object] = {"extraction": "ai", "evidence_type": "ai_mediated", "external_service": "gemini", "paid_service_used": True}
     if unverified:
         logger.warning(
             f"{len(unverified)} number(s) in the AI extract were not found in the source: "

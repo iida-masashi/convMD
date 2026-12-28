@@ -278,6 +278,15 @@ def _get_html_with_browser4_fallback(url: str, timeout: float) -> str | None:
 
 
 def _get_html_with_firecrawl_fallback(url: str, timeout: float) -> str | None:
+    import os
+
+    if os.environ.get("CONVMD_FIRECRAWL") != "1":
+        # Firecrawl is a paid service with no locally determinable free-quota
+        # boundary: explicit opt-in only.
+        logger.error(
+            "Firecrawl fallback is off by default; set CONVMD_FIRECRAWL=1 to opt in."
+        )
+        return None
     from convmd.core.firecrawl_fallback import get_html_with_firecrawl, is_available
 
     if not is_available():

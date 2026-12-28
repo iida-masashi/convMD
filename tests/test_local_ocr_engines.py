@@ -15,7 +15,7 @@ def test_ndl_missing_dependencies_hint(monkeypatch, tmp_path):
     with patch.object(ndl_koten, "missing_dependencies", return_value=["onnxruntime"]):
         assert not ndl_koten.is_configured()
         assert ndl_koten.transcribe_image_ndl_koten(tmp_path / "x.png") == ""
-    assert "convmd[ndl-koten]" in ndl_koten.INSTALL_HINT
+    assert "convmd-cli[ndl-koten]" in ndl_koten.INSTALL_HINT
 
 
 def test_ndl_transcribe_image_collects_txt(tmp_path, monkeypatch):
@@ -82,7 +82,7 @@ def test_kraken_unconfigured(monkeypatch, tmp_path):
     ):
         assert not kraken_ocr.is_configured()
         assert kraken_ocr.transcribe_image_kraken(tmp_path / "x.png", "german_print") == ""
-    assert "convmd[kraken]" in kraken_ocr.INSTALL_HINT
+    assert "convmd-cli[kraken]" in kraken_ocr.INSTALL_HINT
 
 
 def test_kraken_model_aliases_and_doi(monkeypatch, tmp_path):

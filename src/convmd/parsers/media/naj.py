@@ -37,6 +37,8 @@ def convert_naj(
     ocr: bool = False,
     bilingual: bool = False,
     workers: int = 4,
+    ocr_engine: str = "ndlocr-lite",
+    ocr_model: str | None = None,
 ) -> Path | None:
     parts = [p for p in url.strip("/").split("/") if p]
     item_id = None
@@ -74,6 +76,8 @@ def convert_naj(
         ocr_prompt=ocr_prompt,
         secondary_prompt=_BILINGUAL_PROMPT if bilingual else None,
         max_workers=workers,
+        ocr_engine=ocr_engine,
+        ocr_model=ocr_model,
     )
     if not images_markdown:
         logger.warning(f"Failed to process IIIF images for {url}")

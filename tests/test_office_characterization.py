@@ -84,7 +84,7 @@ def test_ocr_blank_result_returns_none(tmp_path):
         patch("convmd.core.gemini.is_configured", return_value=True),
         patch("convmd.core.gemini.transcribe_pdf", return_value="  \n") as tr,
     ):
-        assert convert_office_file(src, tmp_path, ocr=True) is None
+        assert convert_office_file(src, tmp_path, ocr=True, ocr_engine="gemini") is None
     tr.assert_called_once_with(src)
 
 
@@ -95,7 +95,7 @@ def test_ocr_custom_workers_passed_as_keyword(tmp_path):
         patch("convmd.core.gemini.is_configured", return_value=True),
         patch("convmd.core.gemini.transcribe_pdf", return_value="# T") as tr,
     ):
-        out = convert_office_file(src, tmp_path, ocr=True, workers=2)
+        out = convert_office_file(src, tmp_path, ocr=True, ocr_engine="gemini", workers=2)
     assert out is not None
     tr.assert_called_once_with(src, max_workers=2)
     text = out.read_text(encoding="utf-8")

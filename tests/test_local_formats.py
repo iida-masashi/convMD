@@ -130,7 +130,7 @@ def test_image_uses_gemini_and_marks_ai_mediated(tmp_path, monkeypatch):
     )
     img = tmp_path / "shot.png"
     img.write_bytes(b"\x89PNG")
-    out = convert_local_file(img, tmp_path / "out")
+    out = convert_local_file(img, tmp_path / "out", ocr=True, ocr_engine="gemini")
     text = out.read_text(encoding="utf-8")
     assert "evidence_type" in text and "ai_mediated" in text
     assert "要検証" in text and "flowchart TD" in text
@@ -142,7 +142,7 @@ def test_image_without_api_key_returns_none(tmp_path, monkeypatch):
     monkeypatch.setattr(gemini, "is_configured", lambda: False)
     img = tmp_path / "shot.png"
     img.write_bytes(b"\x89PNG")
-    assert convert_local_file(img, tmp_path / "out") is None
+    assert convert_local_file(img, tmp_path / "out", ocr=True, ocr_engine="gemini") is None
 
 
 def test_unhandled_suffix_falls_through(tmp_path):

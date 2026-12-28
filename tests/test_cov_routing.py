@@ -27,6 +27,7 @@ def teardown_function(_func):
 
 
 def _cfg(tmp_path, **kw):
+    kw.setdefault("parallel_fallback", True)
     return RunConfig(target="x", output_dir=tmp_path, **kw)
 
 
@@ -265,7 +266,7 @@ def test_handler_exception_then_parallel_success(tmp_path):
     url = "https://example.com/err"
     out = _good(tmp_path)
     with patch(GENERAL, side_effect=RuntimeError("boom")), patch(PARALLEL, return_value=out):
-        assert routing.dispatch_url(url, tmp_path) == out
+        assert routing.dispatch_url(url, tmp_path, _cfg(tmp_path)) == out
 
 
 def test_handler_exception_without_ai_scope_returns_none(tmp_path):
@@ -296,6 +297,6 @@ def test_unusable_result_replaced_by_parallel_removes_stub(tmp_path):
     stub.write_text("---\ntitle: t\n---\nshort", encoding="utf-8")
     good = _good(tmp_path)
     with patch(GENERAL, return_value=stub), patch(PARALLEL, return_value=good):
-        res = routing.dispatch_url("https://example.com/p", tmp_path)
+        res = routing.dispatch_url("https://example.com/p", tmp_path, _cfg(tmp_path))
     assert res == good
     assert not stub.exists()
