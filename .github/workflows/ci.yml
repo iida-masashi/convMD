@@ -1,22 +1,19 @@
 name: CI
-
 on:
   push:
   pull_request:
-
 permissions:
   contents: read
-
 jobs:
   check:
-    # Branches of this repository are already covered by the push event.
     if: github.event_name == 'push' || github.event.pull_request.head.repo.fork
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.11", "3.13"]  # onnxruntime (chromadb, whisper) has no 3.10 wheel
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.11", "3.13"]
     env:
       UV_PYTHON: ${{ matrix.python }}
     steps:
