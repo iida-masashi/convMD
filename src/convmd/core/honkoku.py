@@ -31,7 +31,7 @@ def honkoku_command() -> list[str] | None:
     if found:
         return [found]
     try:
-        import honkoku_ocr  # type: ignore[import-not-found]  # noqa: F401
+        import honkoku_ocr  # type: ignore[import-untyped, import-not-found]  # noqa: F401
     except ImportError:
         return None
     return [sys.executable, "-m", "honkoku_ocr.cli"]
