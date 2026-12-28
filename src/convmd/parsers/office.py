@@ -254,6 +254,36 @@ def _honkoku_pdf_fallback(file_path: Path, pages: str | None) -> str | None:
     return None
 
 
+LOCAL_OCR_ENGINES = ("honkoku", "ndl-koten", "kraken")
+
+
+def _local_pdf_fallback(
+    file_path: Path, pages: str | None, ocr_engine: str, ocr_model: str | None
+) -> str | None:
+    """Local (no-API) OCR transcription; None when unconfigured or blank."""
+    if ocr_engine == "honkoku":
+        return _honkoku_pdf_fallback(file_path, pages)
+    if ocr_engine == "ndl-koten":
+        from convmd.core import ndl_koten
+
+        if not ndl_koten.is_configured():
+            logger.warning(ndl_koten.INSTALL_HINT)
+            return None
+        logger.info(f"Falling back to local NDL古典籍OCR-Lite for {file_path.name}...")
+        ocr_text = ndl_koten.transcribe_pdf_ndl_koten(file_path, pages=pages)
+    elif ocr_engine == "kraken":
+        from convmd.core import kraken_ocr
+
+        if not kraken_ocr.is_configured():
+            logger.warning(kraken_ocr.INSTALL_HINT)
+            return None
+        logger.info(f"Falling back to local Kraken OCR for {file_path.name}...")
+        ocr_text = kraken_ocr.transcribe_pdf_kraken(file_path, pages=pages, model=ocr_model)
+    else:
+        return None
+    return ocr_text if ocr_text.strip() else None
+
+
 def _extract_markdown(
     file_path: Path,
     src_path: Path,
@@ -264,12 +294,13 @@ def _extract_markdown(
     workers: int,
     ocr_engine: str = "gemini",
     pages: str | None = None,
+    ocr_model: str | None = None,
 ) -> tuple[str | None, bool]:
     """Engines first, then (PDF + ocr/ai_extract) OCR. Returns ``(text, used_pdf_ocr)``.
 
-    ``ocr_engine="honkoku"`` uses local honkoku-ocr (no Gemini API) and reads
-    the original ``file_path`` so encrypted PDFs and ``--pages`` work via
-    per-frame rendering. The Gemini path is unchanged.
+    Local engines (``honkoku`` / ``ndl-koten`` / ``kraken``, no Gemini API)
+    read the original ``file_path`` so encrypted PDFs and ``--pages`` work via
+    per-page rendering. The Gemini path is unchanged.
     """
     md_content = (
         _convert_to_markdown_text(src_path, pdf_engine)
@@ -277,8 +308,8 @@ def _extract_markdown(
         else _convert_to_markdown_text(src_path)
     )
     if md_content is None and file_path.suffix.lower() == ".pdf" and (ocr or ai_extract):
-        if ocr and ocr_engine == "honkoku":
-            ocr_text = _honkoku_pdf_fallback(file_path, pages)
+        if ocr and ocr_engine in LOCAL_OCR_ENGINES:
+            ocr_text = _local_pdf_fallback(file_path, pages, ocr_engine, ocr_model)
         else:
             ocr_text = _gemini_pdf_fallback(file_path, src_path, workers)
         if ocr_text is not None:
@@ -344,6 +375,7 @@ def _write_markdown_output(
     pages: str | None,
     used_pdf_ocr: bool,
     ocr_engine: str = "gemini",
+    ocr_model: str | None = None,
 ) -> Path:
     safe_title = sanitize_filename(file_path.stem + (f"_p{pages}" if pages else ""))
     effective_source = source_url or str(file_path.resolve())
@@ -354,12 +386,17 @@ def _write_markdown_output(
     tags = ["web_clip" if source_url else "local_file", "office"]
     if used_pdf_ocr:
         tags.append("ocr")
-        if ocr_engine == "honkoku":
-            tags.append("honkoku_ocr")
+        if ocr_engine in LOCAL_OCR_ENGINES:
+            tags.append(f"{ocr_engine.replace('-', '_')}_ocr")
+            engine_label = {
+                "honkoku": "honkoku-ocr（みんなで翻刻OCR、ローカル実行）",
+                "ndl-koten": "NDL古典籍OCR-Lite（ローカル実行）",
+                "kraken": f"Kraken（ローカル実行、モデル: {ocr_model}）",
+            }[ocr_engine]
             ocr_notice = (
                 "> [!warning] 要検証（OCR翻刻・未校閲）\n"
-                "> 原典PDFからテキスト抽出ができなかったため、honkoku-ocr"
-                "（みんなで翻刻OCR、ローカル実行）により翻刻しています。"
+                f"> 原典PDFからテキスト抽出ができなかったため、{engine_label}"
+                "により翻刻しています。"
                 "誤読・読み順の崩れがあり得るため、数値・固有名詞は原典PDFの紙面と照合してください。\n\n"
             )
         else:
@@ -375,6 +412,8 @@ def _write_markdown_output(
     extra: dict = {"evidence_type": "ai_mediated"} if used_pdf_ocr else {}
     if used_pdf_ocr:
         extra["ocr_engine"] = ocr_engine
+        if ocr_model:
+            extra["ocr_model"] = ocr_model
     if pages:
         extra["pages"] = pages
     extra["quality_score"] = score
@@ -400,6 +439,7 @@ def convert_office_file(
     ai_extract: bool = False,
     ocr: bool = False,
     ocr_engine: str = "gemini",
+    ocr_model: str | None = None,
     schema: str | None = None,
     source_url: str | None = None,
     pdf_engine: str = "auto",
@@ -425,9 +465,9 @@ def convert_office_file(
         logger.error(f"File not found: {file_path}")
         return None
 
-    # honkoku OCR renders pages itself (pypdfium2), so encrypted PDFs must not
-    # go through the pypdf page-subset split, which rejects them.
-    if ocr and ocr_engine == "honkoku" and file_path.suffix.lower() == ".pdf":
+    # Local OCR engines render pages themselves (pypdfium2), so encrypted PDFs
+    # must not go through the pypdf page-subset split, which rejects them.
+    if ocr and ocr_engine in LOCAL_OCR_ENGINES and file_path.suffix.lower() == ".pdf":
         src_path, pages_dir = file_path, None
     else:
         selection = _select_pdf_pages(file_path, pages)
@@ -445,6 +485,7 @@ def convert_office_file(
             workers=workers,
             ocr_engine=ocr_engine,
             pages=pages,
+            ocr_model=ocr_model,
         )
 
         if md_content is None:
@@ -472,6 +513,7 @@ def convert_office_file(
             pages=pages,
             used_pdf_ocr=used_pdf_ocr,
             ocr_engine=ocr_engine,
+            ocr_model=ocr_model,
         )
     except Exception as e:
         logger.error(f"Failed to convert {file_path}: {e}")

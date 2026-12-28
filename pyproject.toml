@@ -33,6 +33,30 @@ image = ["pillow>=12.2.0"]
 # downloads on first use. Alternatively set $CONVMD_HONKOKU_CMD to an external
 # honkoku-ocr executable from a dedicated venv.
 honkoku = ["honkoku-ocr-py[cpu,pdf]==0.4.0"]
+# Local NDL古典籍OCR-Lite (kuzushiji / variant kana / kanseki), no API key.
+# The upstream app+models (~77MB tarball, CC BY 4.0) download on first use
+# into ~/.cache/convmd/; only these runtime deps install with the extra.
+# Alternatively set $CONVMD_NDL_KOTEN_PYTHON / $CONVMD_NDL_KOTEN_HOME.
+ndl-koten = [
+    "onnxruntime>=1.17",
+    "numpy>=1.26",
+    "pillow>=10.0",
+    "lxml>=5.0",
+    "networkx>=3.2",
+    "tqdm>=4.66",
+    "pypdfium2>=4.30",
+]
+# Local Kraken OCR (medieval Latin manuscripts / Fraktur), no API key.
+# Heavy (torch etc.); recognition models download on first use only.
+# Alternatively set $CONVMD_KRAKEN_CMD to an external kraken executable.
+kraken = [
+    "kraken>=5.0",
+    "pypdfium2>=4.30",
+    "pillow>=10.0",
+    # Direct deps so [tool.uv.sources] can pin Linux to CPU wheels (see below).
+    "torch>=2.9,<=2.14; sys_platform == 'linux'",
+    "torchvision>=0.5; sys_platform == 'linux'",
+]
 scripts = ["yt-dlp>=2026.3.17"]
 mcp = ["mcp>=1.6.0"]
 all = [
@@ -84,3 +108,14 @@ exclude = ["tests/"]
 [tool.pytest.ini_options]
 markers = ["live: hits real external services (run with `pytest -m live`; needs network, some need API keys)"]
 addopts = "-m 'not live'"
+
+# Kraken's torch on Linux: use CPU wheels, not the CUDA-bundled PyPI ones
+# (multi-GB nvidia-* deps). Only resolved when the kraken extra is installed.
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+torchvision = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
