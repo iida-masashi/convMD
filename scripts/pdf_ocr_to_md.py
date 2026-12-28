@@ -16,7 +16,6 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import datetime
 import sys
 import urllib.request
 from pathlib import Path
@@ -31,6 +30,7 @@ from convmd.core.gemini import (  # noqa: E402
     transcribe_pdf_pages,
     usage_tracker,
 )
+from convmd.core.utils import generate_frontmatter  # noqa: E402
 
 VERBATIM_PROMPT = (
     "You are an OCR transcription engine. This image is ONE page (which may be a "
@@ -129,19 +129,21 @@ def main() -> int:
 
     body = "\n\n---\n\n".join(sections)
     source = args.source_url or args.target
-    created = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    frontmatter = (
-        "---\n"
-        f'title: "{Path(args.out).stem}"\n'
-        f'source: "{source}"\n'
-        f'created_at: "{created}"\n'
-        f'model: "{args.model}"\n'
-        f"pages: {len(pages)}\n"
-        "evidence_type: ai_ocr\n"
-        "tags:\n"
-        '  - "pdf"\n'
-        '  - "ai_ocr"\n'
-        "---\n\n"
+    frontmatter = generate_frontmatter(
+        Path(args.out).stem,
+        source,
+        ["pdf", "ai_ocr"],
+        extra={
+            "extraction": "ocr",
+            "evidence_type": "ai_ocr",
+            "ocr_engine": "gemini",
+            "external_service": "gemini",
+            "paid_service_used": True,
+            "model": args.model,
+            "pages": len(pages),
+        },
+    )
+    warning = (
         "> [!warning] AI-OCR — 要原典照合\n"
         "> このノートはスキャン画像PDFをGeminiでページ単位にOCRしたものです。LLM-OCRは"
         "誤読・脱字・補完のリスクがあります。引用前に必ず原典PDFと照合してください。\n"
@@ -149,7 +151,7 @@ def main() -> int:
     )
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(frontmatter + body + "\n", encoding="utf-8")
+    out_path.write_text(frontmatter + warning + body + "\n", encoding="utf-8")
 
     u = usage_tracker().by_model.get(args.model)
     if u:

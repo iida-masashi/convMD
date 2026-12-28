@@ -21,7 +21,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from convmd.core.utils import sanitize_filename  # 既存のファイル名サニタイズを再利用
+from convmd.core.utils import generate_frontmatter, sanitize_filename
 
 _TAG_RE = re.compile(r"<[^>]+>")
 _TS_RE = re.compile(r"^\d{2}:\d{2}:\d{2}\.\d{3}\s+-->")
@@ -150,13 +150,11 @@ def video_meta(url_or_id: str) -> dict[str, str]:
 
 
 def build_md(title: str, url: str, body: str, channel_tag: str) -> str:
-    fm = (
-        "---\n"
-        f'title: "{title.replace(chr(34), "")}"\n'
-        f"source: {url}\n"
-        f"tags: [youtube, transcript, 自動字幕, {channel_tag}]\n"
-        "evidence_type: auto_caption\n"
-        "---\n\n"
+    fm = generate_frontmatter(
+        title,
+        url,
+        ["youtube", "transcript", "自動字幕", channel_tag],
+        extra={"evidence_type": "auto_caption"},
     )
     note = (
         "> [!warning] 自動生成字幕\n"
@@ -174,14 +172,11 @@ def build_stub_md(meta: dict[str, str], channel_tag: str) -> str:
     up_fmt = f"{up[:4]}-{up[4:6]}-{up[6:8]}" if len(up) == 8 else up
     dur = meta.get("duration_string", "")
     desc = meta.get("description", "").strip()
-    fm = (
-        "---\n"
-        f'title: "{title.replace(chr(34), "")}"\n'
-        f"source: {url}\n"
-        f"upload_date: {up_fmt}\n"
-        f"tags: [youtube, {channel_tag}, 字幕なし]\n"
-        "evidence_type: metadata_only\n"
-        "---\n\n"
+    fm = generate_frontmatter(
+        title,
+        url,
+        ["youtube", channel_tag, "字幕なし"],
+        extra={"evidence_type": "metadata_only", "upload_date": up_fmt},
     )
     body = (
         f"# {title}\n\n"
