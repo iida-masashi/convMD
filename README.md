@@ -119,6 +119,8 @@ cmd /c mklink /J "$HOME\.gemini\skills\convmd" (Get-Location).Path
 | NotebookLM連携 | `uv sync --extra notebooklm` | 別途ブラウザCookie認証が必要（`notebooklm login --browser-cookies chrome`） |
 | Gemini画像OCR | `uv sync --extra image` | |
 | ローカルくずし字OCR（honkoku-ocr） | `uv sync --extra honkoku` | APIキー不要。モデル約289MB（CC BY 4.0）を初回ダウンロード。専用venvの実行ファイルを使う場合は環境変数 `CONVMD_HONKOKU_CMD` で指定 |
+| ローカル古典籍OCR（NDL古典籍OCR-Lite） | `uv sync --extra ndl-koten` | APIキー不要。くずし字・変体仮名・漢籍対応。上流アプリ＋モデル（約77MB、CC BY 4.0）は初回使用時に `~/.cache/convmd/` へダウンロード（インストール時には取得しない）。既存チェックアウトを使う場合は `CONVMD_NDL_KOTEN_HOME`、専用venvのPythonを使う場合は `CONVMD_NDL_KOTEN_PYTHON` で指定 |
+| ローカル歴史文字OCR（Kraken） | `uv sync --extra kraken` | APIキー不要。中世ラテン文字写本・Fraktur対応。重い依存（torch等、LinuxではCPU版wheel）を含むため必要時のみ。認識モデルは初回使用時にダウンロード。専用venvの実行ファイルを使う場合は環境変数 `CONVMD_KRAKEN_CMD` で指定 |
 | MCP サーバー（`convmd mcp`） | `uv sync --extra mcp` | Claude Desktop / Cursor / Antigravity 等から MCP ツールとして呼び出し可能 |
 | `scripts/` 内の補助スクリプト（YouTube字幕取得等） | `uv sync --extra scripts` | パッケージ本体（CLI）は利用不可、`scripts/*.py` 単体で実行 |
 | 全部まとめて | `uv sync --extra all` | |
@@ -354,6 +356,9 @@ uv run python -m convmd.cli https://example.com/news --interval 30   # 30分ご�
 - `--origin-line`: 各出力の frontmatter 直後に `> 原典URL: <source>` を挿入します（frontmatter の `source:` を表示しない公開環境向け。`.convmd.yaml` の `origin_line: true` でも指定可）。
 - `--pdf-engine pypdf`: PDF を pypdf の素のページ別テキスト（`<!-- p.N -->` つき）で取り込みます。表が多い有価証券報告書では、既定（anydoc/MarkItDown）より出力が小さく、grep しやすくなります（既定は `auto`）。
 - `--ocr-engine honkoku`: 画像PDFのOCRを Gemini API ではなくローカルの honkoku-ocr（みんなで翻刻OCR、くずし字対応）で行います（`--ocr` と併用。既定は `gemini` で従来どおり）。暗号化PDF・`--pages` 指定にも対応し、出力には「OCR翻刻・未校閲」の警告と `ocr_engine: honkoku` が付きます。
+- `--ocr-engine ndl-koten`: 画像PDF・画像ファイルのOCRをローカルの NDL古典籍OCR-Lite（くずし字・変体仮名・漢籍対応、APIキー不要）で行います（`--ocr` と併用、`uv sync --extra ndl-koten` が必要。未インストール時はインストール方法を案内して終了します）。暗号化PDF・`--pages` 指定にも対応し、出力には「OCR翻刻・未校閲」の警告と `ocr_engine: ndl-koten` が付きます。例: `uv run convmd 古文書.pdf --ocr --ocr-engine ndl-koten --pages 3-8`／`uv run convmd ページ.jpg --ocr --ocr-engine ndl-koten`
+- `--ocr-engine kraken --ocr-model <モデル>`: 画像PDF・画像ファイルのOCRをローカルの Kraken で行います（`--ocr` と併用、`uv sync --extra kraken` が必要。未インストール時はインストール方法を案内して終了します）。モデルは `--ocr-model` で必ず指定します: `catmus-medieval`（中世ラテン文字写本、略字は展開されません）／`german_print`（Fraktur・ドイツ語／ラテン語印刷物）／Zenodo DOI（`10.5281/zenodo.<id>`）／`.mlmodel` ファイルのパス。モデルは初回使用時にのみダウンロードされ、出力には「OCR翻刻・未校閲」の警告と `ocr_engine: kraken`・`ocr_model: <指定値>` が付きます。例: `uv run convmd 写本.pdf --ocr --ocr-engine kraken --ocr-model catmus-medieval`／`uv run convmd 新聞.jpg --ocr --ocr-engine kraken --ocr-model german_print`
+- ローカルOCR（honkoku／ndl-koten／kraken）はオプション機能です。既定の `uv sync` や `uv sync --extra all` ではインストールされず、モデルもダウンロードされません。必要なエンジンだけを `--extra` で追加してください。
 - `--pages <SPEC>`: PDF のみ。指定ページだけを変換・OCR します（例 `3-8`、`1,3,5-7`。1始まり）。出力は `<名前>_p<SPEC>.md` となり、全文変換を上書きしません。
 - `--dry-run`: 出力先の絶対パスと処理対象（URL・ローカル・EDINET の別）を表示して終了します。取得も書き込みもしません。
 - `--source-url <URL>`: ローカルファイル（手元で保存した PDF など）を変換するとき、frontmatter の `source:` に記録する原典 https URL。

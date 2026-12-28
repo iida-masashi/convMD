@@ -31,6 +31,7 @@ class RunConfig:
     bilingual: bool = False
     ocr: bool = False
     ocr_engine: str = "gemini"
+    ocr_model: str | None = None
     ai_extract: bool = False
     schema: str | None = None
     diff_only: bool = False
@@ -139,11 +140,23 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--ocr", action="store_true", help="Enable AI OCR for images (e.g. IIIF manifests)")
     parser.add_argument(
         "--ocr-engine",
-        choices=["gemini", "honkoku"],
+        choices=["gemini", "honkoku", "ndl-koten", "kraken"],
         default="gemini",
-        help="OCR engine for image PDFs: 'gemini' (default, Gemini API) or 'honkoku' "
-        "(local honkoku-ocr-py kuzushiji OCR, no API key; needs convmd[honkoku] "
-        "or $CONVMD_HONKOKU_CMD). Only used together with --ocr.",
+        help="OCR engine for image PDFs/images: 'gemini' (default, Gemini API), "
+        "'honkoku' (local kuzushiji OCR; needs convmd[honkoku]), 'ndl-koten' "
+        "(local NDL古典籍OCR-Lite for kuzushiji/variant kana/kanseki; needs "
+        "convmd[ndl-koten]), or 'kraken' (local Kraken for medieval Latin / "
+        "Fraktur; needs convmd[kraken] and --ocr-model). Local engines need no "
+        "API key and are only used together with --ocr.",
+    )
+    parser.add_argument(
+        "--ocr-model",
+        type=str,
+        default=None,
+        metavar="MODEL",
+        help="Kraken recognition model: 'catmus-medieval' (medieval Latin "
+        "manuscripts), 'german_print' (Fraktur/German print), a Zenodo DOI, or "
+        "a .mlmodel path. Downloaded on first use; only for --ocr-engine kraken.",
     )
     parser.add_argument("--ai-extract", action="store_true", help="Force autonomous extraction via LLM")
     parser.add_argument("--schema", type=str, default=None, help="Custom JSON schema for LLM extraction")
@@ -334,6 +347,7 @@ def to_run_config(args: argparse.Namespace, output_dir: Path) -> RunConfig:
         bilingual=_typed(args, "bilingual", False, bool),
         ocr=_typed(args, "ocr", False, bool),
         ocr_engine=_typed(args, "ocr_engine", "gemini", str),
+        ocr_model=_typed(args, "ocr_model", None, str),
         ai_extract=_typed(args, "ai_extract", False, bool),
         schema=_typed(args, "schema", None, str),
         diff_only=_typed(args, "diff_only", False, bool),

@@ -59,6 +59,8 @@ _ALLOWED_KEYS = {
     "format",
     "bilingual",
     "ocr",
+    "ocr_engine",
+    "ocr_model",
     "ai_extract",
     "schema",
     "diff_only",

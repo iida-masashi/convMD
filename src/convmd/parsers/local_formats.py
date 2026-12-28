@@ -119,7 +119,48 @@ def notebook_to_markdown(path: Path) -> str:
 
 
 # ---------------------------------------------------------------- dispatcher
-def _convert_text(path: Path) -> tuple[str, list[str], dict | None]:
+def _local_image_ocr(
+    path: Path, ocr_engine: str, ocr_model: str | None
+) -> tuple[str, list[str], dict | None]:
+    """Local (no-API) OCR for one image; empty body when unconfigured/blank."""
+    if ocr_engine == "ndl-koten":
+        from convmd.core import ndl_koten
+
+        if not ndl_koten.is_configured():
+            logger.warning(ndl_koten.INSTALL_HINT)
+            return "", [], None
+        text = ndl_koten.transcribe_image_ndl_koten(path)
+        label = "NDL古典籍OCR-Lite（ローカル実行）"
+    elif ocr_engine == "kraken":
+        from convmd.core import kraken_ocr
+
+        if not kraken_ocr.is_configured():
+            logger.warning(kraken_ocr.INSTALL_HINT)
+            return "", [], None
+        text = kraken_ocr.transcribe_image_kraken(path, model=ocr_model)
+        label = f"Kraken（ローカル実行、モデル: {ocr_model}）"
+    else:
+        logger.warning(
+            f"--ocr-engine {ocr_engine} does not read single images; "
+            "use ndl-koten or kraken for image files"
+        )
+        return "", [], None
+    if not text.strip():
+        return "", [], None
+    notice = (
+        "> [!warning] 要検証（OCR翻刻・未校閲）\n"
+        f"> {label}により翻刻しています。誤読・読み順の崩れがあり得るため、"
+        "数値・固有名詞は原画像と照合してください。\n\n"
+    )
+    extra: dict = {"evidence_type": "ai_mediated", "ocr_engine": ocr_engine}
+    if ocr_model:
+        extra["ocr_model"] = ocr_model
+    return notice + text, ["image", "ocr", f"{ocr_engine.replace('-', '_')}_ocr"], extra
+
+
+def _convert_text(
+    path: Path, *, ocr: bool = False, ocr_engine: str = "gemini", ocr_model: str | None = None
+) -> tuple[str, list[str], dict | None]:
     suffix = path.suffix.lower()
     if suffix == ".drawio":
         from convmd.parsers.diagrams import drawio_to_markdown
@@ -134,6 +175,8 @@ def _convert_text(path: Path) -> tuple[str, list[str], dict | None]:
     if suffix == ".ipynb":
         return notebook_to_markdown(path), ["notebook"], None
     if suffix in IMAGE_SUFFIXES:
+        if ocr and ocr_engine != "gemini":
+            return _local_image_ocr(path, ocr_engine, ocr_model)
         from convmd.core import gemini
         from convmd.core.ocr import transcribe_image_with_gemini
 
@@ -161,13 +204,21 @@ def handles(path: Path) -> bool:
 
 
 def convert_local_file(
-    file_path: Path, output_dir: Path, *, source_url: str | None = None
+    file_path: Path,
+    output_dir: Path,
+    *,
+    source_url: str | None = None,
+    ocr: bool = False,
+    ocr_engine: str = "gemini",
+    ocr_model: str | None = None,
 ) -> Path | None | _Sentinel:
     """Convert ``file_path`` and write the Markdown; ``NOT_HANDLED`` if the suffix is not ours."""
     if not handles(file_path):
         return NOT_HANDLED
     try:
-        body, tags, extra = _convert_text(file_path)
+        body, tags, extra = _convert_text(
+            file_path, ocr=ocr, ocr_engine=ocr_engine, ocr_model=ocr_model
+        )
         if not body.strip():
             logger.error(f"No content could be extracted from {file_path.name}")
             return None

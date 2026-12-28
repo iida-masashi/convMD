@@ -57,7 +57,12 @@ def _convert_local_file(
     from convmd.parsers.local_formats import NOT_HANDLED, convert_local_file
 
     local = convert_local_file(
-        target_path, output_dir, source_url=cfg.source_url if cfg else None
+        target_path,
+        output_dir,
+        source_url=cfg.source_url if cfg else None,
+        ocr=cfg.ocr if cfg else False,
+        ocr_engine=getattr(cfg, "ocr_engine", "gemini") if cfg else "gemini",
+        ocr_model=getattr(cfg, "ocr_model", None) if cfg else None,
     )
     if local is not NOT_HANDLED:
         return local
@@ -70,6 +75,7 @@ def _convert_local_file(
         ai_extract=cfg.ai_extract if cfg else False,
         ocr=cfg.ocr if cfg else False,
         ocr_engine=getattr(cfg, "ocr_engine", "gemini") if cfg else "gemini",
+        ocr_model=getattr(cfg, "ocr_model", None) if cfg else None,
         schema=cfg.schema if cfg else None,
         source_url=cfg.source_url if cfg else None,
         pdf_engine=cfg.pdf_engine if cfg else "auto",
