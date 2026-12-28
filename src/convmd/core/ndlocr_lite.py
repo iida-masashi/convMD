@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -32,15 +33,20 @@ INSTALL_HINT = (
 def _command() -> list[str] | None:
     env_cmd = os.environ.get("CONVMD_NDLOCR_CMD")
     if env_cmd:
-        return [env_cmd]
+        # Allow a full command line, e.g. "python C:\\path\\ndlocr.py".
+        parts = shlex.split(env_cmd, posix=os.name != "nt")
+        if os.name == "nt":
+            parts = [p.strip('"') for p in parts]
+        return parts or None
     exe = shutil.which("ndlocr-lite")
     if exe:
         return [exe]
     # Installed into the same environment as convmd (extra): the console
     # script sits next to the interpreter even if that dir is not on PATH.
-    sibling = Path(sys.executable).parent / "ndlocr-lite"
-    if sibling.is_file():
-        return [str(sibling)]
+    for name in ("ndlocr-lite", "ndlocr-lite.exe"):
+        sibling = Path(sys.executable).parent / name
+        if sibling.is_file():
+            return [str(sibling)]
     return None
 
 
