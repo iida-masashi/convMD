@@ -30,6 +30,7 @@ class RunConfig:
     format: str = "md"
     bilingual: bool = False
     ocr: bool = False
+    ocr_engine: str = "gemini"
     ai_extract: bool = False
     schema: str | None = None
     diff_only: bool = False
@@ -136,6 +137,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--format", choices=["md", "json", "epub", "pdf", "docx", "html"], default="md")
     parser.add_argument("--bilingual", action="store_true")
     parser.add_argument("--ocr", action="store_true", help="Enable AI OCR for images (e.g. IIIF manifests)")
+    parser.add_argument(
+        "--ocr-engine",
+        choices=["gemini", "honkoku"],
+        default="gemini",
+        help="OCR engine for image PDFs: 'gemini' (default, Gemini API) or 'honkoku' "
+        "(local honkoku-ocr-py kuzushiji OCR, no API key; needs convmd[honkoku] "
+        "or $CONVMD_HONKOKU_CMD). Only used together with --ocr.",
+    )
     parser.add_argument("--ai-extract", action="store_true", help="Force autonomous extraction via LLM")
     parser.add_argument("--schema", type=str, default=None, help="Custom JSON schema for LLM extraction")
     parser.add_argument("--diff-only", action="store_true")
@@ -324,6 +333,7 @@ def to_run_config(args: argparse.Namespace, output_dir: Path) -> RunConfig:
         format=_typed(args, "format", "md", str),
         bilingual=_typed(args, "bilingual", False, bool),
         ocr=_typed(args, "ocr", False, bool),
+        ocr_engine=_typed(args, "ocr_engine", "gemini", str),
         ai_extract=_typed(args, "ai_extract", False, bool),
         schema=_typed(args, "schema", None, str),
         diff_only=_typed(args, "diff_only", False, bool),
