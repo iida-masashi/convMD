@@ -76,6 +76,10 @@ def process_iiif_manifest(
             from convmd.core import ndlocr_lite
 
             return ndlocr_lite.transcribe_image_ndlocr(img_path)
+        if ocr_engine == "honkoku":
+            from convmd.core import honkoku
+
+            return honkoku.transcribe_image_honkoku(img_path)
         if ocr_engine == "ndl-koten":
             from convmd.core import ndl_koten
 

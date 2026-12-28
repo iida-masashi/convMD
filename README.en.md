@@ -72,7 +72,13 @@ Every output carries these core frontmatter keys; additional keys are free-form.
 - For kuzushiji, use **honkoku** (`convmd-cli[honkoku]`,
   `--ocr-engine honkoku`) or NDL古典籍OCR-Lite (`convmd-cli[ndl-koten]`);
   for medieval Latin / Fraktur, Kraken (`convmd-cli[kraken]`). honkoku
-  remains available as an option.
+  remains available as an option and reads PDFs, image files, and IIIF
+  canvases. Kraken model licenses: `catmus-medieval` is CC BY 4.0
+  ([Zenodo 10.5281/zenodo.15030337](https://doi.org/10.5281/zenodo.15030337))
+  and `german_print` is CC0 1.0
+  ([Zenodo 10.5281/zenodo.10519596](https://doi.org/10.5281/zenodo.10519596));
+  other user-specified models are not verified — check each record.
+  See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 - **Gemini is used only when explicitly specified** (`--ocr-engine gemini`,
   `--ai-extract`, `--transform`, `--bilingual`, ...). There is no automatic
   fallback; merely having an API key configured changes nothing.

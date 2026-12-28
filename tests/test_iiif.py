@@ -116,3 +116,30 @@ def test_process_iiif_manifest_preserves_page_order_in_parallel(
     assert "> OCR for page_0002.jpg" in markdown_result
     assert "> OCR for page_0003.jpg" in markdown_result
 
+
+
+
+@patch("convmd.core.iiif.get_response")
+@patch("convmd.core.iiif.download_image")
+@patch("convmd.core.honkoku.transcribe_image_honkoku", return_value="翻刻本文")
+def test_process_iiif_manifest_honkoku(mock_honkoku, mock_download, mock_get, tmp_path):
+    mock_response = MagicMock()
+    mock_response.status_code = 200
+    mock_response.json.return_value = {
+        "sequences": [
+            {"canvases": [{"images": [{"resource": {"@id": "http://example.com/img1.jpg"}}]}]}
+        ]
+    }
+    mock_get.return_value = mock_response
+
+    image_dir = tmp_path / "images"
+    markdown_result = process_iiif_manifest(
+        "http://example.com/manifest.json",
+        image_dir,
+        ocr_prompt="Transcribe text",
+        ocr_engine="honkoku",
+    )
+
+    assert "![[images/page_0001.jpg]]" in markdown_result
+    assert "> 翻刻本文" in markdown_result
+    mock_honkoku.assert_called_once_with(image_dir / "page_0001.jpg")
