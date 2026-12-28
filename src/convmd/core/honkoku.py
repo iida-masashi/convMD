@@ -21,6 +21,11 @@ logger = logging.getLogger(__name__)
 
 _PAGE_TXT_RE = re.compile(r"__p(\d+)\.txt$")
 
+INSTALL_HINT = (
+    "honkoku-ocr not available; install convmd-cli[honkoku] or set "
+    "CONVMD_HONKOKU_CMD to a honkoku-ocr executable"
+)
+
 
 def honkoku_command() -> list[str] | None:
     """Resolve how to invoke honkoku-ocr: env override, PATH, then this interpreter."""
@@ -50,10 +55,7 @@ def transcribe_pdf_honkoku(pdf_path: Path, pages: str | None = None) -> str:
     """
     cmd = honkoku_command()
     if cmd is None:
-        logger.warning(
-            "honkoku-ocr not available; install convmd-cli[honkoku] or set "
-            "CONVMD_HONKOKU_CMD to a honkoku-ocr executable"
-        )
+        logger.warning(INSTALL_HINT)
         return ""
 
     frames: list[int] | None = None
@@ -92,6 +94,31 @@ def transcribe_pdf_honkoku(pdf_path: Path, pages: str | None = None) -> str:
             body = txt.read_text(encoding="utf-8").strip()
             parts.append(f"<!-- p.{page_no} -->\n\n{body}" if body else f"<!-- p.{page_no} -->")
         return "\n\n".join(parts).strip()
+
+
+def transcribe_image_honkoku(image_path: Path) -> str:
+    """Transcribe one page image (e.g. a IIIF canvas) with honkoku-ocr.
+
+    Returns the plain transcription text, or "" on failure/unconfigured.
+    Never falls back to Gemini or another engine.
+    """
+    cmd = honkoku_command()
+    if cmd is None:
+        logger.warning(INSTALL_HINT)
+        return ""
+    with tempfile.TemporaryDirectory() as td:
+        out_dir = Path(td) / "out"
+        run = [*cmd, str(image_path), "-o", str(out_dir), "--resume"]
+        logger.info(f"Running honkoku-ocr on {image_path.name} (local, no API)...")
+        proc = subprocess.run(run, capture_output=True, text=True)
+        if proc.returncode != 0:
+            logger.error(f"honkoku-ocr failed: {proc.stderr.strip()[-500:]}")
+            return ""
+        parts = [
+            txt.read_text(encoding="utf-8").strip()
+            for txt in sorted(out_dir.glob("*.txt"))
+        ]
+        return "\n\n".join(p for p in parts if p).strip()
 
 
 def _pdf_page_count(pdf_path: Path) -> int | None:

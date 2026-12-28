@@ -60,3 +60,30 @@ def test_transcribe_unconfigured(monkeypatch, tmp_path):
         # honkoku_ocr may be importable in some envs; force the miss either way.
         with patch.dict("sys.modules", {"honkoku_ocr": None}):
             assert honkoku.transcribe_pdf_honkoku(tmp_path / "x.pdf") == ""
+
+
+def test_transcribe_image(tmp_path, monkeypatch):
+    monkeypatch.setenv("CONVMD_HONKOKU_CMD", "honkoku-ocr")
+    img = tmp_path / "page_0001.jpg"
+    img.write_bytes(b"\xff\xd8fake")
+    calls = []
+
+    def fake_run(run, capture_output, text):
+        calls.append(run)
+        out_dir = Path(run[run.index("-o") + 1])
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / "page_0001__abc.txt").write_text("くずし字本文", encoding="utf-8")
+        return subprocess.CompletedProcess(run, 0, "", "")
+
+    with patch.object(honkoku.subprocess, "run", side_effect=fake_run):
+        result = honkoku.transcribe_image_honkoku(img)
+    assert result == "くずし字本文"
+    assert calls[0][1] == str(img)
+
+
+def test_transcribe_image_unconfigured(monkeypatch, tmp_path):
+    monkeypatch.delenv("CONVMD_HONKOKU_CMD", raising=False)
+    with patch.object(honkoku.shutil, "which", return_value=None):
+        with patch.dict("sys.modules", {"honkoku_ocr": None}):
+            assert honkoku.transcribe_image_honkoku(tmp_path / "x.jpg") == ""
+    assert "convmd-cli[honkoku]" in honkoku.INSTALL_HINT

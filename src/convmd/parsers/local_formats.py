@@ -131,6 +131,14 @@ def _local_image_ocr(
             return "", [], None
         text = ndlocr_lite.transcribe_image_ndlocr(path)
         label = "NDLOCR-Lite（ローカル実行）"
+    elif ocr_engine == "honkoku":
+        from convmd.core import honkoku
+
+        if not honkoku.is_configured():
+            logger.warning(honkoku.INSTALL_HINT)
+            return "", [], None
+        text = honkoku.transcribe_image_honkoku(path)
+        label = "honkoku-ocr（みんなで翻刻OCR、ローカル実行）"
     elif ocr_engine == "ndl-koten":
         from convmd.core import ndl_koten
 
@@ -150,7 +158,7 @@ def _local_image_ocr(
     else:
         logger.warning(
             f"--ocr-engine {ocr_engine} does not read single images; "
-            "use ndlocr-lite, ndl-koten or kraken for image files"
+            "use ndlocr-lite, honkoku, ndl-koten or kraken for image files"
         )
         return "", [], None
     if not text.strip():
