@@ -237,6 +237,23 @@ def _gemini_pdf_fallback(file_path: Path, src_path: Path, workers: int) -> str |
     return None
 
 
+def _honkoku_pdf_fallback(file_path: Path, pages: str | None) -> str | None:
+    """Local honkoku-ocr kuzushiji transcription; None when unconfigured or blank."""
+    from convmd.core import honkoku
+
+    if not honkoku.is_configured():
+        logger.warning(
+            "honkoku OCR requested but honkoku-ocr is not available; "
+            "install convmd[honkoku] or set CONVMD_HONKOKU_CMD"
+        )
+        return None
+    logger.info(f"Falling back to local honkoku-ocr transcription for {file_path.name}...")
+    ocr_text = honkoku.transcribe_pdf_honkoku(file_path, pages=pages)
+    if ocr_text.strip():
+        return ocr_text
+    return None
+
+
 def _extract_markdown(
     file_path: Path,
     src_path: Path,
@@ -245,15 +262,25 @@ def _extract_markdown(
     ocr: bool,
     ai_extract: bool,
     workers: int,
+    ocr_engine: str = "gemini",
+    pages: str | None = None,
 ) -> tuple[str | None, bool]:
-    """Engines first, then (PDF + ocr/ai_extract) Gemini. Returns ``(text, used_pdf_ocr)``."""
+    """Engines first, then (PDF + ocr/ai_extract) OCR. Returns ``(text, used_pdf_ocr)``.
+
+    ``ocr_engine="honkoku"`` uses local honkoku-ocr (no Gemini API) and reads
+    the original ``file_path`` so encrypted PDFs and ``--pages`` work via
+    per-frame rendering. The Gemini path is unchanged.
+    """
     md_content = (
         _convert_to_markdown_text(src_path, pdf_engine)
         if pdf_engine != "auto"
         else _convert_to_markdown_text(src_path)
     )
     if md_content is None and file_path.suffix.lower() == ".pdf" and (ocr or ai_extract):
-        ocr_text = _gemini_pdf_fallback(file_path, src_path, workers)
+        if ocr and ocr_engine == "honkoku":
+            ocr_text = _honkoku_pdf_fallback(file_path, pages)
+        else:
+            ocr_text = _gemini_pdf_fallback(file_path, src_path, workers)
         if ocr_text is not None:
             return ocr_text, True
     return md_content, False
@@ -316,6 +343,7 @@ def _write_markdown_output(
     source_url: str | None,
     pages: str | None,
     used_pdf_ocr: bool,
+    ocr_engine: str = "gemini",
 ) -> Path:
     safe_title = sanitize_filename(file_path.stem + (f"_p{pages}" if pages else ""))
     effective_source = source_url or str(file_path.resolve())
@@ -326,16 +354,27 @@ def _write_markdown_output(
     tags = ["web_clip" if source_url else "local_file", "office"]
     if used_pdf_ocr:
         tags.append("ocr")
-        ocr_notice = (
-            "> [!warning] 要検証（AI OCR文字起こし）\n"
-            "> 原典PDFからテキスト抽出ができなかったため、Gemini マルチモーダルOCRにより文字起こししています。"
-            "数値・固有名詞は原典PDFの紙面と照合してください。\n\n"
-        )
+        if ocr_engine == "honkoku":
+            tags.append("honkoku_ocr")
+            ocr_notice = (
+                "> [!warning] 要検証（OCR翻刻・未校閲）\n"
+                "> 原典PDFからテキスト抽出ができなかったため、honkoku-ocr"
+                "（みんなで翻刻OCR、ローカル実行）により翻刻しています。"
+                "誤読・読み順の崩れがあり得るため、数値・固有名詞は原典PDFの紙面と照合してください。\n\n"
+            )
+        else:
+            ocr_notice = (
+                "> [!warning] 要検証（AI OCR文字起こし）\n"
+                "> 原典PDFからテキスト抽出ができなかったため、Gemini マルチモーダルOCRにより文字起こししています。"
+                "数値・固有名詞は原典PDFの紙面と照合してください。\n\n"
+            )
         md_content = ocr_notice + md_content
     from convmd.core.quality import assess_conversion
 
     score, flags = assess_conversion(md_content, file_path)
     extra: dict = {"evidence_type": "ai_mediated"} if used_pdf_ocr else {}
+    if used_pdf_ocr:
+        extra["ocr_engine"] = ocr_engine
     if pages:
         extra["pages"] = pages
     extra["quality_score"] = score
@@ -360,6 +399,7 @@ def convert_office_file(
     *,
     ai_extract: bool = False,
     ocr: bool = False,
+    ocr_engine: str = "gemini",
     schema: str | None = None,
     source_url: str | None = None,
     pdf_engine: str = "auto",
@@ -385,10 +425,15 @@ def convert_office_file(
         logger.error(f"File not found: {file_path}")
         return None
 
-    selection = _select_pdf_pages(file_path, pages)
-    if selection is None:
-        return None
-    src_path, pages, pages_dir = selection
+    # honkoku OCR renders pages itself (pypdfium2), so encrypted PDFs must not
+    # go through the pypdf page-subset split, which rejects them.
+    if ocr and ocr_engine == "honkoku" and file_path.suffix.lower() == ".pdf":
+        src_path, pages_dir = file_path, None
+    else:
+        selection = _select_pdf_pages(file_path, pages)
+        if selection is None:
+            return None
+        src_path, pages, pages_dir = selection
 
     try:
         md_content, used_pdf_ocr = _extract_markdown(
@@ -398,6 +443,8 @@ def convert_office_file(
             ocr=ocr,
             ai_extract=ai_extract,
             workers=workers,
+            ocr_engine=ocr_engine,
+            pages=pages,
         )
 
         if md_content is None:
@@ -424,6 +471,7 @@ def convert_office_file(
             source_url=source_url,
             pages=pages,
             used_pdf_ocr=used_pdf_ocr,
+            ocr_engine=ocr_engine,
         )
     except Exception as e:
         logger.error(f"Failed to convert {file_path}: {e}")

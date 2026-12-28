@@ -69,6 +69,7 @@ def _convert_local_file(
         output_dir,
         ai_extract=cfg.ai_extract if cfg else False,
         ocr=cfg.ocr if cfg else False,
+        ocr_engine=getattr(cfg, "ocr_engine", "gemini") if cfg else "gemini",
         schema=cfg.schema if cfg else None,
         source_url=cfg.source_url if cfg else None,
         pdf_engine=cfg.pdf_engine if cfg else "auto",
