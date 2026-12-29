@@ -7,6 +7,7 @@ import anydoc
 from markitdown import MarkItDown
 
 from convmd.core.utils import generate_frontmatter, sanitize_filename, unique_output_path
+from convmd.parsers.pdf_mixed import find_textless_pages
 
 logger = logging.getLogger(__name__)
 
@@ -220,6 +221,16 @@ def _select_pdf_pages(
     return src_path, pages, pages_dir
 
 
+def _is_splittable(file_path: Path) -> bool:
+    """False for PDFs pypdf cannot cut into pages (encrypted, damaged)."""
+    try:
+        from pypdf import PdfReader
+
+        return not PdfReader(str(file_path)).is_encrypted
+    except Exception:
+        return False
+
+
 def _gemini_pdf_fallback(file_path: Path, src_path: Path, workers: int) -> str | None:
     """Gemini multimodal PDF transcription; None when unconfigured or blank."""
     from convmd.core import gemini
@@ -293,6 +304,65 @@ def _local_pdf_fallback(
     return ocr_text if ocr_text.strip() else None
 
 
+_LOCAL_ENGINE_LABELS = {
+    "ndlocr-lite": "NDLOCR-Lite（ローカル実行）",
+    "honkoku": "honkoku-ocr（みんなで翻刻OCR、ローカル実行）",
+    "ndl-koten": "NDL古典籍OCR-Lite（ローカル実行）",
+    "kraken": "Kraken（ローカル実行、モデル: {model}）",
+}
+
+
+def _ocr_engine_label(ocr_engine: str, ocr_model: str | None) -> str:
+    label = _LOCAL_ENGINE_LABELS.get(ocr_engine)
+    return label.format(model=ocr_model) if label else "Gemini マルチモーダルOCR"
+
+
+def _ocr_one_page(
+    file_path: Path, number: int, *, ocr_engine: str, ocr_model: str | None, workers: int
+) -> str:
+    """OCR one page of a mixed PDF; "" when unconfigured, blank or failed."""
+    try:
+        if ocr_engine in LOCAL_OCR_ENGINES:
+            text = _local_pdf_fallback(file_path, str(number), ocr_engine, ocr_model)
+        else:
+            from convmd.parsers.pdf_pages import write_page_subset
+
+            with tempfile.TemporaryDirectory() as td:
+                one_page = write_page_subset(file_path, str(number), Path(td))
+                text = _gemini_pdf_fallback(file_path, one_page, workers)
+    except Exception as e:  # one unreadable page must not lose the rest of the document
+        logger.warning(f"OCR failed for {file_path.name} p.{number}: {e}")
+        return ""
+    return _PAGE_MARKER_RE.sub("", text or "").strip()
+
+
+def _ocr_textless_pages(
+    file_path: Path,
+    numbers: list[int],
+    *,
+    ocr_engine: str,
+    ocr_model: str | None,
+    workers: int,
+) -> tuple[str, list[int]]:
+    """Section holding the OCR of ``numbers``, and the pages that could not be read."""
+    logger.info(f"OCR for {len(numbers)} page(s) without text in {file_path.name}: {numbers}")
+    blocks = [
+        "## テキストのないページのOCR",
+        "> [!warning] 要検証（OCR・未校閲）\n"
+        "> 以下のページはPDFからテキストを取得できなかったため、"
+        f"{_ocr_engine_label(ocr_engine, ocr_model)}で読み取りました。原典の紙面と照合してください。",
+    ]
+    unread: list[int] = []
+    for number in numbers:
+        text = _ocr_one_page(
+            file_path, number, ocr_engine=ocr_engine, ocr_model=ocr_model, workers=workers
+        )
+        if not text:
+            unread.append(number)
+        blocks.append(f"### p.{number}\n\n{text or '（読み取れませんでした）'}")
+    return "\n\n".join(blocks) + "\n", unread
+
+
 def _extract_markdown(
     file_path: Path,
     src_path: Path,
@@ -339,13 +409,14 @@ def _append_extras(md_content: str, file_path: Path) -> str:
     return md_content
 
 
-def _warn_ocr_structured(extracted_path: Path) -> None:
+def _warn_ocr_structured(extracted_path: Path, *, partial: bool = False) -> None:
     """Insert the verification warning after the frontmatter of an AI-structured OCR note."""
     # Source was AI OCR output, not a raw text layer; warn explicitly.
     text = extracted_path.read_text(encoding="utf-8")
+    reason = "原典PDFの一部のページに" if partial else "原典PDFに"
     warning = (
         "> [!warning] 要検証（スキャンPDF OCR経由のAI構造化）\n"
-        "> 原典PDFにテキスト層が存在しないため、AI OCR出力をもとに構造化しています。"
+        f"> {reason}テキスト層が存在しないため、AI OCR出力をもとに構造化しています。"
         "数値の自動照合対象もOCR結果であるため、引用前に必ず原典PDFの紙面を確認してください。\n\n"
     )
     end_fm = text.find("\n---\n", 3)
@@ -363,6 +434,7 @@ def _ai_extract_note(
     source_url: str | None,
     schema: str | None,
     used_pdf_ocr: bool,
+    ocr_pages: list[int] | None = None,
 ) -> Path | None:
     from convmd.core.llm_extractor import extract_with_llm
 
@@ -373,8 +445,8 @@ def _ai_extract_note(
         url=source_url or str(file_path.resolve()),
         schema=schema,
     )
-    if extracted_path and used_pdf_ocr:
-        _warn_ocr_structured(extracted_path)
+    if extracted_path and (used_pdf_ocr or ocr_pages):
+        _warn_ocr_structured(extracted_path, partial=not used_pdf_ocr)
     return extracted_path
 
 
@@ -388,6 +460,8 @@ def _write_markdown_output(
     used_pdf_ocr: bool,
     ocr_engine: str = "ndlocr-lite",
     ocr_model: str | None = None,
+    ocr_pages: list[int] | None = None,
+    unread_pages: list[int] | None = None,
 ) -> Path:
     safe_title = sanitize_filename(file_path.stem + (f"_p{pages}" if pages else ""))
     effective_source = source_url or str(file_path.resolve())
@@ -400,12 +474,7 @@ def _write_markdown_output(
         tags.append("ocr")
         if ocr_engine in LOCAL_OCR_ENGINES:
             tags.append(f"{ocr_engine.replace('-', '_')}_ocr")
-            engine_label = {
-                "ndlocr-lite": "NDLOCR-Lite（ローカル実行）",
-                "honkoku": "honkoku-ocr（みんなで翻刻OCR、ローカル実行）",
-                "ndl-koten": "NDL古典籍OCR-Lite（ローカル実行）",
-                "kraken": f"Kraken（ローカル実行、モデル: {ocr_model}）",
-            }[ocr_engine]
+            engine_label = _ocr_engine_label(ocr_engine, ocr_model)
             ocr_notice = (
                 "> [!warning] 要検証（OCR翻刻・未校閲）\n"
                 f"> 原典PDFからテキスト抽出ができなかったため、{engine_label}"
@@ -431,6 +500,22 @@ def _write_markdown_output(
             extra["paid_service_used"] = True
         if ocr_model:
             extra["ocr_model"] = ocr_model
+    if ocr_pages:
+        tags.append("ocr")
+        extra.update(
+            evidence_type="ai_mediated",
+            extraction="direct+ocr",
+            ocr_engine=ocr_engine,
+            ocr_pages=",".join(map(str, ocr_pages)),
+        )
+        if ocr_engine == "gemini":
+            extra.update(external_service="gemini", paid_service_used=True)
+        if ocr_model:
+            extra["ocr_model"] = ocr_model
+    if unread_pages:
+        numbers = ", ".join(f"p.{n}" for n in unread_pages)
+        flags = [*flags, f"テキストのないページが未読です（{numbers}）"]
+        score = max(0, score - 20)
     if pages:
         extra["pages"] = pages
     extra["quality_score"] = score
@@ -484,7 +569,10 @@ def convert_office_file(
 
     # Local OCR engines render pages themselves (pypdfium2), so encrypted PDFs
     # must not go through the pypdf page-subset split, which rejects them.
-    if ocr and ocr_engine in LOCAL_OCR_ENGINES and file_path.suffix.lower() == ".pdf":
+    local_pdf_ocr = (
+        ocr and ocr_engine in LOCAL_OCR_ENGINES and file_path.suffix.lower() == ".pdf"
+    )
+    if local_pdf_ocr and not (pages and _is_splittable(file_path)):
         src_path, pages_dir = file_path, None
     else:
         selection = _select_pdf_pages(file_path, pages)
@@ -512,6 +600,27 @@ def convert_office_file(
 
         md_content = _append_extras(md_content, file_path)
 
+        ocr_pages: list[int] = []
+        unread_pages: list[int] = []
+        if not used_pdf_ocr and file_path.suffix.lower() == ".pdf":
+            textless = find_textless_pages(file_path, pages)
+            if textless and ocr:
+                section, unread_pages = _ocr_textless_pages(
+                    file_path,
+                    textless,
+                    ocr_engine=ocr_engine,
+                    ocr_model=ocr_model,
+                    workers=workers,
+                )
+                ocr_pages = [n for n in textless if n not in unread_pages]
+                md_content = f"{md_content.rstrip()}\n\n{section}"
+            elif textless:
+                unread_pages = textless
+                logger.warning(
+                    f"{file_path.name}: {len(textless)} page(s) have no text and were not read "
+                    f"({textless}); add --ocr to read them"
+                )
+
         if ai_extract and (not used_pdf_ocr or schema is not None):
             return _ai_extract_note(
                 md_content,
@@ -520,6 +629,7 @@ def convert_office_file(
                 source_url=source_url,
                 schema=schema,
                 used_pdf_ocr=used_pdf_ocr,
+                ocr_pages=ocr_pages,
             )
 
         return _write_markdown_output(
@@ -531,6 +641,8 @@ def convert_office_file(
             used_pdf_ocr=used_pdf_ocr,
             ocr_engine=ocr_engine,
             ocr_model=ocr_model,
+            ocr_pages=ocr_pages,
+            unread_pages=unread_pages,
         )
     except Exception as e:
         logger.error(f"Failed to convert {file_path}: {e}")

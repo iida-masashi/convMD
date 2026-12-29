@@ -118,6 +118,7 @@ URLやファイルパスを引数に渡すだけで、システムが自動的�
 
 ### 📄 ローカルファイル・汎用抽出
 - **Office / PDF文書**: `anydoc`（Firecrawl社製、Rust製で高速・高品質）を優先的に利用し、非対応の場合（スキャンPDF等）は Microsoft `markitdown` エンジンにフォールバックして PowerPoint, Excel, Word 等からのテキスト・Markdown抽出を行う。さらに PDF で抽出テキストが空（スキャン画像PDF）または文字化け（フォント埋め込み不備）と判定された場合、`--ocr --ocr-engine gemini` または `--ai-extract` 指定時は **Gemini ページ分割並列 OCR**（`--ocr` のみではローカルNDLOCR-Lite）（`pypdf` で1ページ単位に分割して並列送信し、各ページに `<!-- p.N -->` マーカーと AI/OCR 検証用の注意喚起を付与。単一ページで20MB超の場合は Files API 自動アップロード）へ自動フォールバックし、段組・表・図表を含むページ全体を直接 Markdown 化する。なお、後述のWeb抽出フォールバック「Firecrawl」（クロール/スクレイピングAPI）とは別のライブラリ。`anydoc` は 0.1 系に固定している（0.2 系は和暦書式 `[$-411]ge.m.d` の Excel 日付セルをシリアル値（例: `19682`）で出力するため）。`markitdown` も 0.1.5 に固定している（0.1.6 以降は縦書きPDFの読み順が崩れるため）。
+- **本文のあるPDFに混ざったスキャンページ**: テキストのないページ（画像などを描いていて、文字が20字未満）を検出します。`--ocr` 指定時は、そのページだけを指定のエンジンでOCRし、末尾の「テキストのないページのOCR」に追記します（`ocr_pages` に記録）。指定しない場合は読まず、`quality_flags` にページ番号を残します。文字をアウトライン化したページは検出できないことがあります。
 - **Office の図形・図表**: xlsx / pptx / docx 内の図形とコネクタを Mermaid フローチャートに変換（禁止マークは `【×印あり】`）。SmartArt は階層/手順/箇条書き、埋め込みグラフは数値表、Excel のコメント・非表示シート・結合セルは注記として出力します。
 - **追加の入力形式**: 画像（Gemini による OCR・図の読み取り。frontmatter は `evidence_type: ai_mediated`）、`.eml`、Visio `.vsdx`、draw.io `.drawio`（Mermaid化）、Jupyter `.ipynb`（出力セルつき）。EPUB / RTF / ODF も変換できます。
 - **変換品質スコア**: Office / PDF の frontmatter に `quality_score`（0-100）と `quality_flags`（空本文・文字化け・表の崩れ・スキャンPDFの疑い・未反映の図形/画像）を付与します。目安であり正しさの保証ではありません。
