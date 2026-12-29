@@ -16,6 +16,8 @@ class Models:
 
 
 USER_AGENT: Final[str] = "Mozilla/5.0"
+# For APIs that ask clients to identify themselves (Reddit, Wikimedia).
+API_USER_AGENT: Final[str] = "convmd/0.1 (+https://github.com/iida-masashi/convMD)"
 DEFAULT_TIMEOUT: Final[float] = 60.0
 DOWNLOAD_TIMEOUT: Final[float] = 60.0
 CRAWL_TIMEOUT: Final[float] = 60.0

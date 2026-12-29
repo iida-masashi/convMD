@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from convmd.config import resolve_default_search_dir
+from convmd.core.frontmatter import frontmatter_end
 
 logger = logging.getLogger(__name__)
 
@@ -72,12 +73,10 @@ def _python_search(query: str, root: Path, *, ignore_case: bool, limit: int,
             continue
 
         if frontmatter_only:
-            if not text.startswith("---"):
+            end = frontmatter_end(text)
+            if not end:
                 continue
-            end = text.find("\n---", 3)
-            if end == -1:
-                continue
-            text = text[: end + 4]
+            text = text[:end]
 
         for line_no, line in enumerate(text.splitlines(), start=1):
             if pattern.search(line):

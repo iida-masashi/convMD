@@ -14,6 +14,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator
 
+from convmd.core.frontmatter import frontmatter_end
+
 logger = logging.getLogger(__name__)
 
 _DB_NAME = ".convmd.db"
@@ -74,11 +76,9 @@ _CREATED_AT_RE = re.compile(r"^created_at:\s*.*?\r?\n", re.MULTILINE)
 
 def normalize_for_hash(text: str) -> str:
     """Strip dynamic ``created_at:`` from leading YAML frontmatter before hashing/diffing."""
-    if text.startswith("---"):
-        end = text.find("\n---", 3)
-        if end != -1:
-            fm = _CREATED_AT_RE.sub("", text[: end + 4])
-            return fm + text[end + 4 :]
+    end = frontmatter_end(text)
+    if end:
+        return _CREATED_AT_RE.sub("", text[:end]) + text[end:]
     return text
 
 

@@ -10,6 +10,7 @@ from bs4 import BeautifulSoup
 from markdownify import markdownify as md
 
 from convmd.core.download import fetch_html, process_images
+from convmd.core.frontmatter import frontmatter_end
 from convmd.core.utils import (
     body_text,
     generate_frontmatter,
@@ -34,12 +35,11 @@ def _looks_like_markdown(content: str) -> bool:
 
 def _extract_markdown_title(md_text: str, url: str) -> str:
     """Extract a title from frontmatter, first H1 heading, or URL hostname."""
-    if md_text.lstrip().startswith("---"):
-        end = md_text.find("\n---", 3)
-        if end != -1:
-            fm_match = _FM_TITLE_RE.search(md_text[: end + 4])
-            if fm_match and fm_match.group(1).strip():
-                return fm_match.group(1).strip()
+    end = frontmatter_end(md_text.lstrip())
+    if end:
+        fm_match = _FM_TITLE_RE.search(md_text.lstrip()[:end])
+        if fm_match and fm_match.group(1).strip():
+            return fm_match.group(1).strip()
     h1_match = _MD_HEADING_RE.search(md_text)
     if h1_match and h1_match.group(1).strip():
         return h1_match.group(1).strip()

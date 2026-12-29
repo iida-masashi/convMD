@@ -6,6 +6,7 @@ import logging
 import re
 from pathlib import Path
 
+from convmd.constants import API_USER_AGENT
 from convmd.core.http import get_json
 from convmd.parsers.common import save_markdown
 
@@ -29,7 +30,7 @@ def convert_reddit(url: str, output_dir: Path, *, comment_limit: int = 20) -> Pa
     )
     data = get_json(
         json_url,
-        headers={"User-Agent": "convmd/0.1 (+https://github.com/iida-masashi/convMD)"},
+        headers={"User-Agent": API_USER_AGENT},
     )
     if not data or not isinstance(data, list) or len(data) < 2:
         return None
