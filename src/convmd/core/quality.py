@@ -162,3 +162,40 @@ def assess_conversion(md: str, source: Path | None = None) -> tuple[int, list[st
             score -= 20 if ("反映されていません" in f or "極端に少ない" in f) else 5
         flags += findings
     return max(0, min(100, score)), flags
+
+
+_UNREADABLE_RE = re.compile(r"[〓□■�]|\[illegible\]")
+_UNREADABLE_RATIO = 0.02
+_LOW_AGREEMENT = 0.9
+
+
+def assess_ocr(
+    pages: list[tuple[str, str]], agreement: float | None = None
+) -> tuple[int, list[str]]:
+    """0-100 review score for OCR output, one ``(label, text)`` per page.
+
+    It sees unread pages, mojibake, unreadable-character marks and disagreement between two
+    engines. It cannot see a fluent misreading.
+    """
+    from convmd.parsers.office import _is_garbled
+
+    if not pages:
+        return 0, ["OCR対象がありません"]
+    flags: list[str] = []
+    unread = [label for label, text in pages if not text.strip()]
+    score = round(100 * (len(pages) - len(unread)) / len(pages))
+    if unread:
+        shown = ", ".join(unread[:10]) + (" ほか" if len(unread) > 10 else "")
+        flags.append(f"読み取れないページ {len(unread)}/{len(pages)}（{shown}）")
+    body = "".join(text for _, text in pages)
+    if body and _is_garbled(body):
+        flags.append("文字化けの疑い")
+        score -= 30
+    marks = sum(len(m) for m in _UNREADABLE_RE.findall(body))
+    if body and marks / len(body) >= _UNREADABLE_RATIO:
+        flags.append("判読不能の記号が多い")
+        score -= 20
+    if agreement is not None and agreement < _LOW_AGREEMENT:
+        flags.append(f"2つのOCRの一致率が低い（{agreement:.0%}）")
+        score -= 20
+    return max(0, min(100, score)), flags

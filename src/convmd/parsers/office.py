@@ -6,6 +6,7 @@ from pathlib import Path
 import anydoc
 from markitdown import MarkItDown
 
+from convmd.core.ocr_compare import compare_engine, compare_report
 from convmd.core.utils import generate_frontmatter, sanitize_filename, unique_output_path
 from convmd.parsers.pdf_mixed import find_textless_pages
 
@@ -343,8 +344,8 @@ def _ocr_textless_pages(
     ocr_engine: str,
     ocr_model: str | None,
     workers: int,
-) -> tuple[str, list[int]]:
-    """Section holding the OCR of ``numbers``, and the pages that could not be read."""
+) -> tuple[str, list[int], list[tuple[int, str]]]:
+    """Section for ``numbers``, the pages that could not be read, and the text per page."""
     logger.info(f"OCR for {len(numbers)} page(s) without text in {file_path.name}: {numbers}")
     blocks = [
         "## テキストのないページのOCR",
@@ -353,14 +354,49 @@ def _ocr_textless_pages(
         f"{_ocr_engine_label(ocr_engine, ocr_model)}で読み取りました。原典の紙面と照合してください。",
     ]
     unread: list[int] = []
+    texts: list[tuple[int, str]] = []
     for number in numbers:
         text = _ocr_one_page(
             file_path, number, ocr_engine=ocr_engine, ocr_model=ocr_model, workers=workers
         )
         if not text:
             unread.append(number)
+        else:
+            texts.append((number, text))
         blocks.append(f"### p.{number}\n\n{text or '（読み取れませんでした）'}")
-    return "\n\n".join(blocks) + "\n", unread
+    return "\n\n".join(blocks) + "\n", unread, texts
+
+
+def _split_by_page(ocr_text: str) -> list[tuple[int, str]]:
+    """``<!-- p.N -->``-marked OCR output as ``[(N, text)]`` (page 1 when unmarked)."""
+    parts = re.split(r"<!-- p\.(\d+) -->", ocr_text)
+    if len(parts) == 1:
+        return [(1, ocr_text.strip())]
+    pairs = zip(parts[1::2], parts[2::2], strict=True)
+    return [(int(n), text.strip()) for n, text in pairs if text.strip()]
+
+
+def _cross_check(
+    file_path: Path,
+    texts: list[tuple[int, str]],
+    *,
+    ocr_engine: str,
+    second: str,
+    ocr_model: str | None,
+    workers: int,
+) -> tuple[str, float | None]:
+    """Read the same pages with ``second`` and report where the two differ."""
+    pages = [
+        (
+            f"p.{number}",
+            text,
+            _ocr_one_page(
+                file_path, number, ocr_engine=second, ocr_model=ocr_model, workers=workers
+            ),
+        )
+        for number, text in texts
+    ]
+    return compare_report(pages, ocr_engine, second)
 
 
 def _extract_markdown(
@@ -462,6 +498,7 @@ def _write_markdown_output(
     ocr_model: str | None = None,
     ocr_pages: list[int] | None = None,
     unread_pages: list[int] | None = None,
+    compare: tuple[str, float | None] | None = None,
 ) -> Path:
     safe_title = sanitize_filename(file_path.stem + (f"_p{pages}" if pages else ""))
     effective_source = source_url or str(file_path.resolve())
@@ -516,6 +553,16 @@ def _write_markdown_output(
         numbers = ", ".join(f"p.{n}" for n in unread_pages)
         flags = [*flags, f"テキストのないページが未読です（{numbers}）"]
         score = max(0, score - 20)
+    if compare:
+        second, agreement = compare
+        extra["ocr_compare_engine"] = second
+        if agreement is not None:
+            extra["ocr_agreement"] = round(agreement, 3)
+            if agreement < 0.9:
+                flags = [*flags, f"2つのOCRの一致率が低い（{agreement:.0%}）"]
+                score = max(0, score - 20)
+        if second == "gemini":
+            extra.update(external_service="gemini", paid_service_used=True)
     if pages:
         extra["pages"] = pages
     extra["quality_score"] = score
@@ -547,6 +594,7 @@ def convert_office_file(
     pdf_engine: str = "auto",
     workers: int = 4,
     pages: str | None = None,
+    ocr_compare: str | None = None,
 ) -> Path | None:
     """
     Converts local Office files (PPTX, XLSX, DOCX, PDF, etc.) to Markdown
@@ -602,10 +650,18 @@ def convert_office_file(
 
         ocr_pages: list[int] = []
         unread_pages: list[int] = []
+        second = compare_engine(ocr, ocr_engine, ocr_compare)
+        compare: tuple[str, float | None] | None = None
+        checked: list[tuple[int, str]] = []  # OCRed pages a second engine can re-read
+        check_path = file_path
+        if used_pdf_ocr:
+            checked = _split_by_page(md_content)
+            # Gemini read the page subset, so its page numbers are relative to that file.
+            check_path = file_path if ocr_engine in LOCAL_OCR_ENGINES else src_path
         if not used_pdf_ocr and file_path.suffix.lower() == ".pdf":
             textless = find_textless_pages(file_path, pages)
             if textless and ocr:
-                section, unread_pages = _ocr_textless_pages(
+                section, unread_pages, checked = _ocr_textless_pages(
                     file_path,
                     textless,
                     ocr_engine=ocr_engine,
@@ -620,6 +676,18 @@ def convert_office_file(
                     f"{file_path.name}: {len(textless)} page(s) have no text and were not read "
                     f"({textless}); add --ocr to read them"
                 )
+
+        if second and checked:
+            section, agreement = _cross_check(
+                check_path,
+                checked,
+                ocr_engine=ocr_engine,
+                second=second,
+                ocr_model=ocr_model,
+                workers=workers,
+            )
+            md_content = f"{md_content.rstrip()}\n\n{section}"
+            compare = (second, agreement)
 
         if ai_extract and (not used_pdf_ocr or schema is not None):
             return _ai_extract_note(
@@ -643,6 +711,7 @@ def convert_office_file(
             ocr_model=ocr_model,
             ocr_pages=ocr_pages,
             unread_pages=unread_pages,
+            compare=compare,
         )
     except Exception as e:
         logger.error(f"Failed to convert {file_path}: {e}")

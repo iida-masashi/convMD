@@ -63,6 +63,7 @@ def _convert_local_file(
         ocr=cfg.ocr if cfg else False,
         ocr_engine=getattr(cfg, "ocr_engine", "ndlocr-lite") if cfg else "ndlocr-lite",
         ocr_model=getattr(cfg, "ocr_model", None) if cfg else None,
+        ocr_compare=getattr(cfg, "ocr_compare", None),
     )
     if local is not NOT_HANDLED:
         return local
@@ -76,6 +77,7 @@ def _convert_local_file(
         ocr=cfg.ocr if cfg else False,
         ocr_engine=getattr(cfg, "ocr_engine", "ndlocr-lite") if cfg else "ndlocr-lite",
         ocr_model=getattr(cfg, "ocr_model", None) if cfg else None,
+        ocr_compare=getattr(cfg, "ocr_compare", None),
         schema=cfg.schema if cfg else None,
         source_url=cfg.source_url if cfg else None,
         pdf_engine=cfg.pdf_engine if cfg else "auto",
@@ -87,7 +89,7 @@ def _convert_local_file(
 # the same values.
 _OUTPUT_OPTIONS = (
     "bilingual", "ocr", "ai_extract", "schema", "render_js", "origin_line",
-    "pdf_engine", "pages", "evidence_theme", "evidence_auto",
+    "pdf_engine", "pages", "ocr_compare", "evidence_theme", "evidence_auto",
 )  # fmt: skip
 
 

@@ -13,6 +13,7 @@ from convmd.core.utils import generate_frontmatter
 from convmd.parsers.media._iiif_common import (
     CLASSICAL_OCR_PROMPT,
     fetch_iiif_images,
+    source_with_pages,
     write_item_markdown,
 )
 
@@ -29,6 +30,8 @@ def convert_kokusho(
     workers: int = 4,
     ocr_engine: str = "ndlocr-lite",
     ocr_model: str | None = None,
+    pages: str | None = None,
+    ocr_compare: str | None = None,
 ) -> Path | None:
     """Fetch a Kokusho biblio entry plus IIIF images (and optional OCR/translation)."""
     parts = [p for p in url.strip("/").split("/") if p]
@@ -63,9 +66,10 @@ def convert_kokusho(
     satsu = detail_data.get("satsu", "")
     collection = detail_data.get("collection", "")
 
-    item_dir, images_markdown = fetch_iiif_images(
+    source = source_with_pages(url, pages)
+    item_dir, images_markdown, extra = fetch_iiif_images(
         partial(process_iiif_manifest, manifest_api),
-        url,
+        source,
         output_dir,
         title,
         ocr_prompt=CLASSICAL_OCR_PROMPT,
@@ -74,14 +78,16 @@ def convert_kokusho(
         workers=workers,
         ocr_engine=ocr_engine,
         ocr_model=ocr_model,
+        pages=pages,
+        ocr_compare=ocr_compare,
     )
 
     frontmatter = generate_frontmatter(
         title,
-        url,
+        source,
         tags=["kokusho", "iiif", "web_clip"],
         author=author,
-        extra={"biblio_id": biblio_id},
+        extra={"biblio_id": biblio_id, **extra},
     )
 
     body = [
@@ -106,4 +112,4 @@ def convert_kokusho(
 
     md_content = frontmatter + "".join(body)
 
-    return write_item_markdown(output_dir, item_dir, url, md_content)
+    return write_item_markdown(output_dir, item_dir, source, md_content)
