@@ -5,7 +5,10 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
+from convmd.core.ocr_compare import compare_engine, compare_report
+from convmd.core.quality import assess_ocr
 from convmd.core.utils import sanitize_filename, unique_output_path, unique_output_subdir
 
 logger = logging.getLogger(__name__)
@@ -27,6 +30,11 @@ BILINGUAL_PROMPT = (
 )
 
 
+def source_with_pages(url: str, pages: str | None) -> str:
+    """A page selection gets its own source, so it never overwrites a full download."""
+    return f"{url}#pages={pages}" if pages else url
+
+
 def fetch_iiif_images(
     process: Callable[..., str],
     url: str,
@@ -39,15 +47,20 @@ def fetch_iiif_images(
     workers: int,
     ocr_engine: str,
     ocr_model: str | None,
-) -> tuple[Path, str]:
+    pages: str | None = None,
+    ocr_compare: str | None = None,
+) -> tuple[Path, str, dict[str, Any]]:
     """Download (and optionally OCR/translate) the images of one item.
 
     ``process`` is the caller's ``process_iiif_manifest`` with the manifest URL
-    already bound. Returns ``(item_dir, images_markdown)``.
+    already bound. Returns ``(item_dir, images_markdown, frontmatter_extra)``.
     """
-    item_dir = unique_output_subdir(output_dir, sanitize_filename(title), url)
+    name = f"{title}_p{pages}" if pages else title
+    item_dir = unique_output_subdir(output_dir, sanitize_filename(name), url)
     effective_ocr = ocr or bilingual
     logger.info(f"Fetching IIIF images for {title} (OCR enabled: {effective_ocr})...")
+    second = compare_engine(effective_ocr, ocr_engine, ocr_compare)
+    report: dict[str, Any] = {}
     images_markdown = process(
         image_dir=item_dir / "images",
         ocr_prompt=ocr_prompt if effective_ocr else None,
@@ -55,8 +68,34 @@ def fetch_iiif_images(
         max_workers=workers,
         ocr_engine=ocr_engine,
         ocr_model=ocr_model,
+        pages=pages,
+        ocr_compare=second,
+        report=report,
     )
-    return item_dir, images_markdown
+    extra: dict[str, Any] = {"pages": pages} if pages else {}
+    texts = report.get("texts")
+    if not texts:
+        return item_dir, images_markdown, extra
+
+    engine = "gemini" if bilingual else ocr_engine
+    agreement = None
+    if second and report.get("compare"):
+        section, agreement = compare_report(report["compare"], engine, second)
+        images_markdown = f"{images_markdown}\n\n{section}"
+        extra["ocr_compare_engine"] = second
+        if agreement is not None:
+            extra["ocr_agreement"] = round(agreement, 3)
+    score, flags = assess_ocr(texts, agreement)
+    extra.update(
+        extraction="ocr",
+        evidence_type="ai_mediated",
+        ocr_engine=engine,
+        quality_score=score,
+        quality_flags=flags,
+    )
+    if "gemini" in (engine, second):
+        extra.update(external_service="gemini", paid_service_used=True)
+    return item_dir, images_markdown, extra
 
 
 def write_item_markdown(output_dir: Path, item_dir: Path, url: str, content: str) -> Path:

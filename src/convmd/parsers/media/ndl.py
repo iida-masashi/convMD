@@ -14,6 +14,7 @@ from convmd.core.iiif import process_iiif_manifest
 from convmd.core.utils import generate_frontmatter
 from convmd.parsers.media._iiif_common import (
     fetch_iiif_images,
+    source_with_pages,
     write_item_markdown,
 )
 
@@ -38,6 +39,8 @@ def convert_ndl(
     workers: int = 4,
     ocr_engine: str = "ndlocr-lite",
     ocr_model: str | None = None,
+    pages: str | None = None,
+    ocr_compare: str | None = None,
     **kwargs: Any,
 ) -> Path | None:
     """Fetch NDL Digital Collection entry and IIIF images."""
@@ -104,9 +107,10 @@ def convert_ndl(
             elif "出版年月日" in label or "Date" in label:
                 published = value
 
-    item_dir, images_markdown = fetch_iiif_images(
+    source = source_with_pages(url, pages)
+    item_dir, images_markdown, extra = fetch_iiif_images(
         partial(process_iiif_manifest, manifest_api),
-        url,
+        source,
         output_dir,
         title,
         ocr_prompt=_OCR_PROMPT,
@@ -115,14 +119,16 @@ def convert_ndl(
         workers=workers,
         ocr_engine=ocr_engine,
         ocr_model=ocr_model,
+        pages=pages,
+        ocr_compare=ocr_compare,
     )
 
     frontmatter = generate_frontmatter(
         str(title),
-        url,
+        source,
         tags=["ndl", "iiif", "web_clip"],
         author=str(author),
-        extra={"pid": pid},
+        extra={"pid": pid, **extra},
     )
 
     body = [
@@ -139,4 +145,4 @@ def convert_ndl(
 
     md_content = frontmatter + "".join(body)
 
-    return write_item_markdown(output_dir, item_dir, url, md_content)
+    return write_item_markdown(output_dir, item_dir, source, md_content)

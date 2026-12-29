@@ -19,6 +19,9 @@ import logging
 from pathlib import Path
 from typing import Callable, Final
 
+from convmd.core import ocr_engines
+from convmd.core.ocr_compare import compare_engine, compare_report
+from convmd.core.quality import assess_ocr
 from convmd.core.utils import generate_frontmatter, sanitize_filename, unique_output_path
 
 logger = logging.getLogger(__name__)
@@ -174,6 +177,25 @@ def _local_image_ocr(
     return notice + text, ["image", "ocr", f"{ocr_engine.replace('-', '_')}_ocr"], extra
 
 
+def _review_image_ocr(
+    path: Path, body: str, extra: dict, second: str | None, ocr_model: str | None
+) -> tuple[str, dict]:
+    """Add the optional second-engine cross-check and a review score to an image's OCR."""
+    text = body.split("\n\n", 1)[1]  # without the warning callout
+    agreement = None
+    if second:
+        other = ocr_engines.second_reading(second, path, model=ocr_model)
+        section, agreement = compare_report([(path.name, text, other)], extra["ocr_engine"], second)
+        body = f"{body.rstrip()}\n\n{section}"
+        extra = {**extra, "ocr_compare_engine": second}
+        if agreement is not None:
+            extra["ocr_agreement"] = round(agreement, 3)
+        if second == "gemini":
+            extra.update(external_service="gemini", paid_service_used=True)
+    score, flags = assess_ocr([(path.name, text)], agreement)
+    return body, {**extra, "quality_score": score, "quality_flags": flags}
+
+
 def _convert_text(
     path: Path, *, ocr: bool = False, ocr_engine: str = "ndlocr-lite", ocr_model: str | None = None
 ) -> tuple[str, list[str], dict | None]:
@@ -233,6 +255,7 @@ def convert_local_file(
     ocr: bool = False,
     ocr_engine: str = "ndlocr-lite",
     ocr_model: str | None = None,
+    ocr_compare: str | None = None,
 ) -> Path | None | _Sentinel:
     """Convert ``file_path`` and write the Markdown; ``NOT_HANDLED`` if the suffix is not ours."""
     if not handles(file_path):
@@ -244,6 +267,10 @@ def convert_local_file(
         if not body.strip():
             logger.error(f"No content could be extracted from {file_path.name}")
             return None
+        if extra and extra.get("extraction") == "ocr":
+            body, extra = _review_image_ocr(
+                file_path, body, extra, compare_engine(ocr, ocr_engine, ocr_compare), ocr_model
+            )
         output_dir.mkdir(parents=True, exist_ok=True)
         effective_source = source_url or str(file_path.resolve())
         out_path = unique_output_path(output_dir, sanitize_filename(file_path.stem), effective_source)

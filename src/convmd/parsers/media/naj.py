@@ -11,6 +11,7 @@ from convmd.core.utils import generate_frontmatter
 from convmd.parsers.media._iiif_common import (
     CLASSICAL_OCR_PROMPT,
     fetch_iiif_images,
+    source_with_pages,
     write_item_markdown,
 )
 
@@ -26,6 +27,8 @@ def convert_naj(
     workers: int = 4,
     ocr_engine: str = "ndlocr-lite",
     ocr_model: str | None = None,
+    pages: str | None = None,
+    ocr_compare: str | None = None,
 ) -> Path | None:
     parts = [p for p in url.strip("/").split("/") if p]
     item_id = None
@@ -50,9 +53,10 @@ def convert_naj(
     manifest_api = f"https://www.digital.archives.go.jp/api/iiif/{item_id}/manifest.json"
 
     title = f"NAJ_{item_id}"
-    item_dir, images_markdown = fetch_iiif_images(
+    source = source_with_pages(url, pages)
+    item_dir, images_markdown, extra = fetch_iiif_images(
         partial(process_iiif_manifest, manifest_url=manifest_api),
-        url,
+        source,
         output_dir,
         title,
         ocr_prompt=CLASSICAL_OCR_PROMPT,
@@ -61,6 +65,8 @@ def convert_naj(
         workers=workers,
         ocr_engine=ocr_engine,
         ocr_model=ocr_model,
+        pages=pages,
+        ocr_compare=ocr_compare,
     )
     if not images_markdown:
         logger.warning(f"Failed to process IIIF images for {url}")
@@ -68,10 +74,11 @@ def convert_naj(
 
     frontmatter = generate_frontmatter(
         title=title,
-        url=url,
+        url=source,
         tags=["naj", "iiif", "web_clip"],
+        extra=extra,
     )
 
     markdown = f"{frontmatter}\n\n# {title}\n\n{images_markdown}"
 
-    return write_item_markdown(output_dir, item_dir, url, markdown)
+    return write_item_markdown(output_dir, item_dir, source, markdown)

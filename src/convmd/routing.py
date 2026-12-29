@@ -119,7 +119,7 @@ def _allows_ai_fallback(target_url: str, parsed: ParseResult) -> bool:
 
 def _is_single_document(target_url: str, parsed: ParseResult) -> bool:
     """One page or file that a fallback can re-fetch (not a feed, listing or API target)."""
-    if _is_edinet_target(target_url):
+    if _is_edinet_target(target_url) or _is_iiif_manifest(parsed):
         return False
     if parsed.path.endswith((".rss", ".xml", "/feed", "/rss")):
         return False
@@ -231,6 +231,19 @@ def _route_twitter(predicate: Predicate) -> tuple[Predicate, Handler]:
     return predicate, handler
 
 
+_IIIF_CFG = ("bilingual", "ocr", "workers", "ocr_engine", "ocr_model", "pages", "ocr_compare")
+
+
+def _is_iiif_manifest(p: ParseResult) -> bool:
+    """A manifest URL: ".../manifest[.json]" with "iiif" somewhere in it."""
+    path = p.path.lower().rstrip("/")
+    return (
+        p.scheme in ("http", "https")
+        and path.endswith(("/manifest", "/manifest.json"))
+        and "iiif" in f"{p.netloc}{path}".lower()
+    )
+
+
 def _build_routes() -> list[tuple[Predicate, Handler]]:
     routes: list[tuple[Predicate, Handler]] = [
         _route(
@@ -271,21 +284,28 @@ def _build_routes() -> list[tuple[Predicate, Handler]]:
             "convmd.parsers.media.kokusho",
             "convert_kokusho",
             "Detected Kokusho Database URL. Processing...",
-            pass_cfg_kwargs=("bilingual", "ocr", "workers", "ocr_engine", "ocr_model"),
+            pass_cfg_kwargs=_IIIF_CFG,
         ),
         _route(
             _has_domain("digital.archives.go.jp"),
             "convmd.parsers.media.naj",
             "convert_naj",
             "Detected National Archives of Japan URL. Processing...",
-            pass_cfg_kwargs=("bilingual", "ocr", "workers", "ocr_engine", "ocr_model"),
+            pass_cfg_kwargs=_IIIF_CFG,
+        ),
+        _route(
+            _is_iiif_manifest,
+            "convmd.parsers.media.iiif_manifest",
+            "convert_iiif",
+            "Detected IIIF manifest. Downloading images...",
+            pass_cfg_kwargs=_IIIF_CFG,
         ),
         _route(
             _has_domain("dl.ndl.go.jp"),
             "convmd.parsers.media.ndl",
             "convert_ndl",
             "Detected NDL Digital Collection URL. Processing...",
-            pass_cfg_kwargs=("bilingual", "ocr", "workers", "ocr_engine", "ocr_model"),
+            pass_cfg_kwargs=_IIIF_CFG,
         ),
         _route(
             _has_domain("bsky.app"),
@@ -419,6 +439,7 @@ def _build_routes() -> list[tuple[Predicate, Handler]]:
                 pdf_engine=cfg.pdf_engine if cfg else "auto",
                 workers=getattr(cfg, "workers", 4) if cfg else 4,
                 pages=getattr(cfg, "pages", None) if cfg else None,
+                ocr_compare=getattr(cfg, "ocr_compare", None),
             )
 
     routes.append((is_office_url, office_url_handler))
@@ -475,6 +496,7 @@ def _convert_detected_pdf_bytes(
             pdf_engine=getattr(cfg, "pdf_engine", "auto"),
             workers=getattr(cfg, "workers", 4),
             pages=getattr(cfg, "pages", None),
+            ocr_compare=getattr(cfg, "ocr_compare", None),
         )
 
 

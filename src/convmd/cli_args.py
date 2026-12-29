@@ -32,6 +32,7 @@ class RunConfig:
     ocr: bool = False
     ocr_engine: str = "ndlocr-lite"
     ocr_model: str | None = None
+    ocr_compare: str | None = None
     ai_extract: bool = False
     schema: str | None = None
     diff_only: bool = False
@@ -149,6 +150,13 @@ def build_parser() -> argparse.ArgumentParser:
         "(local Kraken; convmd-cli[kraken] and --ocr-model). Used with --ocr.",
     )
     parser.add_argument(
+        "--ocr-compare",
+        choices=["ndlocr-lite", "gemini", "honkoku", "ndl-koten", "kraken"],
+        default=None,
+        help="With --ocr: read each image/page with this second engine too and list where "
+        "the two differ (images, IIIF, scanned PDF pages).",
+    )
+    parser.add_argument(
         "--ocr-model",
         type=str,
         default=None,
@@ -217,7 +225,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--pages",
         default=None,
         metavar="SPEC",
-        help="PDF only: convert (and OCR) just these 1-based pages, e.g. 3-8 or 1,3,5-7. "
+        help="PDF and IIIF only: convert (and OCR) just these 1-based pages, e.g. 3-8 or 1,3,5-7. "
         "The output file is named <name>_p<SPEC>.md so a full conversion is never overwritten.",
     )
     parser.add_argument(
@@ -355,6 +363,7 @@ def to_run_config(args: argparse.Namespace, output_dir: Path) -> RunConfig:
         ocr=_typed(args, "ocr", False, bool),
         ocr_engine=_typed(args, "ocr_engine", "ndlocr-lite", str),
         ocr_model=_typed(args, "ocr_model", None, str),
+        ocr_compare=_typed(args, "ocr_compare", None, str),
         ai_extract=_typed(args, "ai_extract", False, bool),
         schema=_typed(args, "schema", None, str),
         diff_only=_typed(args, "diff_only", False, bool),
