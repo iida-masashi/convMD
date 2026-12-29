@@ -13,6 +13,17 @@ _FRONTMATTER_RE = re.compile(r"^---\r?\n(.*?)\r?\n---\r?\n+", re.DOTALL)
 _FIELD_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*):\s*(.*)$", re.MULTILINE)
 
 
+def frontmatter_end(text: str) -> int:
+    """Index just past the closing ``---`` of a leading frontmatter block, or 0 if none.
+
+    Looser than ``parse_frontmatter`` (no YAML parsing), for callers that slice the text.
+    """
+    if not text.startswith("---"):
+        return 0
+    end = text.find("\n---", 3)
+    return end + 4 if end != -1 else 0
+
+
 def parse_frontmatter(text: str) -> tuple[dict[str, Any], str]:
     """Split ``text`` into ``(frontmatter dict, body)``.
 

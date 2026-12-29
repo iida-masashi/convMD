@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator, Mapping, Sequence
 
-from convmd.core.frontmatter import read_frontmatter_scalar
+from convmd.core.frontmatter import frontmatter_end, read_frontmatter_scalar
 
 
 def _yaml_format(value: Any, indent: int = 0) -> str:
@@ -242,11 +242,7 @@ def unique_output_subdir(output_dir: Path, safe_title: str, source_url: str) -> 
 
 def body_text(markdown: str) -> str:
     """Strip a leading YAML frontmatter block and surrounding whitespace."""
-    if markdown.startswith("---"):
-        end = markdown.find("\n---", 3)
-        if end != -1:
-            markdown = markdown[end + 4 :]
-    return markdown.strip()
+    return markdown[frontmatter_end(markdown) :].strip()
 
 
 def estimate_reading_time(text: str, *, cjk_chars_per_min: int = 1000, latin_words_per_min: int = 250) -> int:

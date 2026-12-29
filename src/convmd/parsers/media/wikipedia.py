@@ -10,6 +10,7 @@ from urllib.parse import unquote, urlparse
 from bs4 import BeautifulSoup
 from markdownify import markdownify as md
 
+from convmd.constants import API_USER_AGENT
 from convmd.core.download import process_images
 from convmd.core.http import get_html
 from convmd.parsers.common import save_markdown
@@ -25,7 +26,7 @@ def fetch_wikipedia_html(title: str, lang: str = "ja") -> str | None:
     url = f"https://{lang}.wikipedia.org/wiki/{title}"
     return get_html(
         url,
-        headers={"User-Agent": "convmd/0.1 (+https://github.com/iida-masashi/convMD)"},
+        headers={"User-Agent": API_USER_AGENT},
     )
 
 

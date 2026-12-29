@@ -126,9 +126,8 @@ def _is_single_document(target_url: str, parsed: ParseResult) -> bool:
     if _has_domain(*_NO_FALLBACK_DOMAINS)(parsed):
         return False
     parts = [seg for seg in parsed.path.strip("/").split("/") if seg]
-    if _has_domain("note.com")(parsed):
-        if len(parts) == 1 and parts[0].lower() not in _NOTE_RESERVED_PATHS:
-            return False  # multi-file creator profile
+    if _has_domain("note.com")(parsed) and _is_note_profile(parts):
+        return False  # multi-file creator profile
     if _has_domain("qiita.com")(parsed):
         if "items" not in parts:
             return False  # multi-file user listing or top page
@@ -163,10 +162,15 @@ def _route(predicate: Predicate, module: str, func: str, log_message: str | None
     return predicate, handler
 
 
+def _is_note_profile(parts: list[str]) -> bool:
+    """A note.com creator page (all their notes), from the URL path segments."""
+    return len(parts) == 1 and parts[0].lower() not in _NOTE_RESERVED_PATHS
+
+
 def _route_note(predicate: Predicate) -> tuple[Predicate, Handler]:
     def handler(url: str, p: ParseResult, out: Path, cfg: RunConfig) -> Path | None:
         parts = [seg for seg in p.path.strip("/").split("/") if seg]
-        if len(parts) == 1 and parts[0].lower() not in _NOTE_RESERVED_PATHS:
+        if _is_note_profile(parts):
             logger.info("Detected note.com creator profile. Fetching all notes...")
             return cast(
                 "Path | None",
